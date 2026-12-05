@@ -862,14 +862,19 @@
         const hold=x.hold_warning?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-2 text-[11px] font-semibold text-[#9a5a00]">⚑ '+besc(x.hold_warning)+'</div>':'';
         const aging=(x.aging_days!=null)?('<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ml-2 '+(x.aging_alert?'bg-rose-100 text-rose-700':'bg-slate-100 text-slate-600')+'">'+x.aging_days+'d'+(x.aging_alert?' · timely filing':'')+'</span>'):'';
         const qid=String(x.superbill_id||x.claim_id||'').replace(/'/g,"\\'");
-        const remit=x.claim_id?'<button onclick="openPostRemittance(\''+String(x.claim_id).replace(/'/g,"\\'")+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Post remittance</button>':'';
-        const spGo=(x.self_pay&&x.patient_id)?'<button onclick="openSelfPay(\''+String(x.patient_id).replace(/'/g,"\\'")+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Self-pay</button>':'';
+        // Netty 12/3: the row carries its latest claim (claim). A self-pay visit is never sent to a payer, so it has no
+        // Check it or Send to payer; approval posts its one charge to the patient ledger and staff record the payment.
+        // Withdraw is hidden once a production (non-test) claim exists for the visit.
+        const cid=x.claim_id||(x.claim&&x.claim.id)||'';
+        const liveClaim=!!(x.claim&&x.claim.mode!=='test');
+        const remit=cid?'<button onclick="openPostRemittance(\''+String(cid).replace(/'/g,"\\'")+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Post remittance</button>':'';
+        const spGo=(x.self_pay&&x.patient_id)?'<button onclick="openRecordPayment(\''+String(x.patient_id).replace(/'/g,"\\'")+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Record payment</button>':'';
         const cmsGo=qid?'<button onclick="printCms1500(\'queue\',\''+qid+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Print CMS-1500</button>':'';
-        const refGo=(x.claim_id && !claimAlreadySubmitted(x.claim_status||x.status))?'<button onclick="refreshClaimFromPayer(\''+String(x.claim_id).replace(/'/g,"\\'")+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Refresh from payer</button>':'';
+        const refGo=(cid && !claimAlreadySubmitted(x.claim_status||(x.claim&&x.claim.status)||x.status))?'<button onclick="refreshClaimFromPayer(\''+String(cid).replace(/'/g,"\\'")+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Refresh from payer</button>':'';
         const act=remit+spGo+cmsGo+refGo+(approved
-          ? '<button onclick="claimUnapprove(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Withdraw</button>'
-            +'<button onclick="claimSend(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Send to payer</button>'
-          : '<button onclick="claimDry(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Check it</button>'
+          ? (liveClaim?'':'<button onclick="claimUnapprove(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Withdraw</button>')
+            +(x.self_pay?'':'<button onclick="claimSend(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Send to payer</button>')
+          : (x.self_pay?'':'<button onclick="claimDry(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Check it</button>')
             +'<button onclick="claimApprove(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Approve</button>');
         return '<div class="bg-white rounded-2xl border '+(approved?'border-emerald-200':'border-[#e6e9ee]')+' p-4 mb-2">'+
           '<div class="flex items-start justify-between gap-3 flex-wrap">'+
@@ -878,7 +883,7 @@
             '<div class="text-xs text-[#6b7280] mt-1">CPT '+cpt+' · Dx '+dx+(x.prior_auth_number?' · auth '+besc(x.prior_auth_number):'')+'</div>'+who+'</div>'+
             '<div class="text-right"><div class="font-display text-lg font-semibold">'+cqMoney(x.total_charge_cents)+'</div>'+
             (x.ai_draft?'<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 mr-1">AI draft</span>':'')+
-            '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full '+(x.queue_status==='ready_for_billing'?'bg-sky-100 text-sky-800':(approved?'bg-emerald-100 text-emerald-800':'bg-amber-100 text-amber-800'))+'">'+(x.queue_status==='ready_for_billing'?'Ready for Billing':(approved?'Approved, not sent':'Needs review'))+'</span></div>'+
+            '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full '+(x.queue_status==='ready_for_billing'?'bg-sky-100 text-sky-800':(approved?'bg-emerald-100 text-emerald-800':'bg-amber-100 text-amber-800'))+'">'+(x.queue_status==='ready_for_billing'?'Ready for Billing':(approved?(x.self_pay?'Approved, self-pay':'Approved, not sent'):'Needs review'))+'</span></div>'+
           '</div>'+
           hold+(x.ai_draft?cqAiBlock(x.ai_draft):'')+'<div id="cq-'+x.superbill_id+'" class="text-xs mt-2"></div>'+
           '<div class="flex gap-2 justify-end mt-3">'+act+'</div>'+
@@ -2507,7 +2512,7 @@
     const opt=(arr)=>arr.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
     const inp='field py-1.5 text-sm'; const btnP='px-3 py-1.5 rounded-lg text-white text-xs font-semibold';
     const row=(e)=>{ const sgn=(e.kind==='charge'||e.kind==='refund')?'+':'−'; const v=!!e.voided_at;
-      return `<tr class="border-b border-[#f1f3f7] ${v?'opacity-50':''}"><td class="py-2 pr-2 whitespace-nowrap text-[#6b7280]">${fmt(e.created_at)}</td><td class="py-2 pr-2">${LEDGER_KIND[e.kind]}${e.method?' · '+esc(e.method):''}<div class="text-[11px] text-[#9aa0ab]">${esc(e.description||'')}${e.source==='superbill'?' · from coded visit':e.source==='era'?' · from insurance remittance':''}${e.reference?' · ref '+esc(e.reference):''}${e.service_date?' · DOS '+esc(dobUS(e.service_date)):''} · ${esc(e.created_by)}${v?'<br><b>Voided</b> by '+esc(e.voided_by||'')+': '+esc(e.void_reason||''):''}</div></td><td class="py-2 pr-2 text-right font-semibold whitespace-nowrap ${v?'line-through':''}">${sgn} ${$$m(e.amount_cents)}</td><td class="py-2 text-right whitespace-nowrap">${(!v&&e.kind==='payment')?`<button onclick="printReceipt('${pid}','${e.id}')" class="text-[11px] hover:underline" style="color:#0a6cf5">Receipt</button>`:''}${(!v&&j.can_manage)?` <input id="lgv-${e.id}" class="field w-28 py-0.5 text-[11px]" placeholder="Void reason"><button onclick="voidLedger('${pid}','${e.id}')" class="text-[11px] text-[#be123c] hover:underline ml-1">Void</button>`:''}</td></tr>`; };
+      return `<tr class="border-b border-[#f1f3f7] ${v?'opacity-50':''}"><td class="py-2 pr-2 whitespace-nowrap text-[#6b7280]">${fmt(e.created_at)}</td><td class="py-2 pr-2">${LEDGER_KIND[e.kind]}${e.method?' · '+esc(e.method):''}${e.self_pay?' <span class="text-[10px] font-semibold text-[#7c3aed]">Self-pay</span>':''}<div class="text-[11px] text-[#9aa0ab]">${esc(e.description||'')}${e.source==='superbill'?' · from coded visit':e.source==='era'?' · from insurance remittance':''}${e.reference?' · ref '+esc(e.reference):''}${e.service_date?' · DOS '+esc(dobUS(e.service_date)):''} · ${esc(e.created_by)}${v?'<br><b>Voided</b> by '+esc(e.voided_by||'')+': '+esc(e.void_reason||''):''}</div></td><td class="py-2 pr-2 text-right font-semibold whitespace-nowrap ${v?'line-through':''}">${sgn} ${$$m(e.amount_cents)}</td><td class="py-2 text-right whitespace-nowrap">${(!v&&e.kind==='payment')?`<button onclick="printReceipt('${pid}','${e.id}')" class="text-[11px] hover:underline" style="color:#0a6cf5">Receipt</button>`:''}${(!v&&j.can_manage)?` <input id="lgv-${e.id}" class="field w-28 py-0.5 text-[11px]" placeholder="Void reason"><button onclick="voidLedger('${pid}','${e.id}')" class="text-[11px] text-[#be123c] hover:underline ml-1">Void</button>`:''}</td></tr>`; };
     window.__ledger={pid, entries:j.entries};
     box.innerHTML=`<div class="flex items-center justify-between gap-3 mb-3 flex-wrap"><div><div class="text-xs text-[#6b7280]">Balance</div><div class="text-2xl font-semibold ${j.balance_cents>0?'text-[#be123c]':'text-[#16201d]'}">${$$m(j.balance_cents)}</div></div>
         <label class="flex items-center gap-2 text-sm text-[#16201d]"><input type="checkbox" class="w-4 h-4" ${j.cash_pay?'checked':''} onchange="setCashPay('${pid}',this.checked)"> Cash pay (self-pay patient)</label></div>
@@ -2526,6 +2531,8 @@
     if(which==='payment'){ const c=toCents(g('lgPayAmt')); if(!(c>0)) return lgErr('Enter the payment amount.'); body={action:'ledger_add',patient_id:pid,kind:'payment',amount_cents:c,method:g('lgPayMethod'),reference:g('lgPayRef')||undefined,description:g('lgPayNote')||undefined}; }
     else { const k=g('lgKind'), c=toCents(g('lgAmt')); if(!(c>0)) return lgErr('Enter the amount.'); body={action:'ledger_add',patient_id:pid,kind:k,amount_cents:c,description:g('lgDesc')||undefined,service_date:(k==='charge'&&g('lgDos'))||undefined,method:k==='refund'?g('lgRefundMethod'):undefined}; }
     const j=await ledgerPost(body); if(!j.ok) return lgErr('Could not save: '+(j.error||'unknown'));
+    // The add response carries the new balance (Netty 12/3): the chart Balance row updates without a reload.
+    if(j.balance_cents!=null && !isNaN(Number(j.balance_cents))){ const p=patients.find(x=>x.id===pid); if(p) p.balance_cents=Number(j.balance_cents); if(selId===pid) renderDetail(); }
     await renderLedger(pid); if(selId===pid) renderDetail();
   };
   window.voidLedger=async function(pid,id){
@@ -2554,7 +2561,7 @@
     const t=j.totals, card=(l,v,red)=>`<div class="rounded-xl border border-[#e6e9ee] p-3"><div class="text-[11px] text-[#6b7280]">${l}</div><div class="text-lg font-semibold ${red?'text-[#be123c]':'text-[#16201d]'}">${$$m(v)}</div></div>`;
     const fmt=(ms)=>ms?new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'none';
     box.innerHTML=`<div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-3">${card('Total owed',t.total,true)}${card('0 to 30 days',t.current)}${card('31 to 60',t.d31_60)}${card('61 to 90',t.d61_90)}${card('Over 90',t.d90_plus,t.d90_plus>0)}</div>
-      ${j.rows.length?`<table class="w-full text-sm"><thead><tr class="text-[11px] text-[#6b7280] text-left border-b border-[#e6e9ee]"><th class="py-1.5">Patient</th><th class="text-right">Balance</th><th class="text-right">0-30</th><th class="text-right">31-60</th><th class="text-right">61-90</th><th class="text-right">90+</th><th class="text-right">Last payment</th></tr></thead><tbody>${j.rows.map(r=>`<tr class="border-b border-[#f1f3f7]"><td class="py-2"><button onclick="document.getElementById('listOverlay')?.remove();${r.archived?'':`openFromBoard('${r.patient_id}')`}" class="font-semibold text-[#16201d] hover:underline text-left">${esc(r.name||'Patient')}</button>${r.cash_pay?' <span class="text-[10px] text-amber-800">cash pay</span>':''}${r.archived?' <span class="text-[10px] text-[#9aa0ab]">archived</span>':''}</td><td class="text-right font-semibold">${$$m(r.balance_cents)}</td><td class="text-right">${$$m(r.current)}</td><td class="text-right">${$$m(r.d31_60)}</td><td class="text-right">${$$m(r.d61_90)}</td><td class="text-right ${r.d90_plus>0?'text-[#be123c]':''}">${$$m(r.d90_plus)}</td><td class="text-right text-[#6b7280]">${fmt(r.last_payment_at)}</td></tr>`).join('')}</tbody></table>`:'<div class="py-8 text-center">Nobody owes a balance.</div>'}`;
+      ${j.rows.length?`<table class="w-full text-sm"><thead><tr class="text-[11px] text-[#6b7280] text-left border-b border-[#e6e9ee]"><th class="py-1.5">Patient</th><th class="text-right">Balance</th><th class="text-right">0-30</th><th class="text-right">31-60</th><th class="text-right">61-90</th><th class="text-right">90+</th><th class="text-right">Last payment</th></tr></thead><tbody>${j.rows.map(r=>`<tr class="border-b border-[#f1f3f7]"><td class="py-2"><button onclick="document.getElementById('listOverlay')?.remove();${r.archived?'':`openFromBoard('${r.patient_id}')`}" class="font-semibold text-[#16201d] hover:underline text-left">${esc(r.name||'Patient')}</button>${r.cash_pay?' <span class="text-[10px] text-amber-800">cash pay</span>':''}${r.self_pay?' <span class="text-[10px] font-semibold text-[#7c3aed]">Self-pay</span>':''}${r.archived?' <span class="text-[10px] text-[#9aa0ab]">archived</span>':''}</td><td class="text-right font-semibold">${$$m(r.balance_cents)}</td><td class="text-right">${$$m(r.current)}</td><td class="text-right">${$$m(r.d31_60)}</td><td class="text-right">${$$m(r.d61_90)}</td><td class="text-right ${r.d90_plus>0?'text-[#be123c]':''}">${$$m(r.d90_plus)}</td><td class="text-right text-[#6b7280]">${fmt(r.last_payment_at)}</td></tr>`).join('')}</tbody></table>`:'<div class="py-8 text-center">Nobody owes a balance.</div>'}`;
   };
   window.exportArCsv=function(){
     const j=window.__ar; if(!j||!j.ok) return;
@@ -7660,6 +7667,7 @@ HARD RULES:
   // it was a rehearsal (or assumes a sandbox one was real).
   window.submitClaimForSuperbill=async function(sbId){
     const sb=(window.__superbills||[]).find(x=>x.id===sbId);
+    if(sb&&sb.self_pay){ alert('This visit is self-pay. It is not sent to a payer.'); return; }
     const cov=(window.__coverages||[]).find(c=>c.status==='active');
     if(!cov){ alert('No active insurance on file. Add coverage before submitting a claim.'); return; }
     if(!confirm('Submit this claim to the clearinghouse?\n\n'+(sb?('Charge: '+money(sb.total_cents)+'\nDate of service: '+sb.date_of_service+'\n\n'):'')
@@ -7871,18 +7879,18 @@ HARD RULES:
     const locked=s.status==='submitted'||s.status==='paid';
     // Submit is offered ONLY on a superbill marked ready. Coding it and sending it are two decisions,
     // and collapsing them is how an unfinished draft becomes a claim.
-    const submitAct=(window.__canCode&&s.status==='ready')?` · <button onclick="submitClaimForSuperbill('${s.id}')" class="text-[#0a7a3d] font-semibold hover:underline">submit claim</button>`:'';
+    const submitAct=(window.__canCode&&s.status==='ready'&&!s.self_pay)?` · <button onclick="submitClaimForSuperbill('${s.id}')" class="text-[#0a7a3d] font-semibold hover:underline">submit claim</button>`:'';
     const acts=(window.__canCode&&!locked)?`<button onclick="openSuperbillModal('${s.id}')" class="text-[#0a6cf5] hover:underline">edit</button> · <button onclick="setSuperbillStatus('${s.id}','${s.status==='ready'?'draft':'ready'}')" class="text-[#6b7280] hover:underline">${s.status==='ready'?'back to draft':'mark ready'}</button>${submitAct} · <button onclick="setSuperbillStatus('${s.id}','void')" class="text-[#6b7280] hover:underline">void</button> · <button onclick="deleteSuperbill('${s.id}')" class="text-[#be123c] hover:underline">delete</button>`:'';
     return `<div class="border border-[#e6e9ee] rounded-xl p-3">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0"><div class="text-sm font-semibold text-[#16201d]">${esc(s.date_of_service)} · ${esc(PLACES_OF_SERVICE[s.place_of_service]||('POS '+s.place_of_service))}</div>
-        <div class="text-[11px] text-[#6b7280] mt-0.5">${esc(s.rendering_provider||s.added_by||'')}${s.rendering_npi?' · NPI '+esc(s.rendering_npi):''}${s.prior_auth_number?' · <span class="text-[#0a6cf5] font-semibold">auth '+esc(s.prior_auth_number)+'</span>':''}</div></div>
+        <div class="text-[11px] text-[#6b7280] mt-0.5">${esc(s.rendering_provider||s.added_by||'')}${s.rendering_npi?' · NPI '+esc(s.rendering_npi):''}${s.prior_auth_number?' · <span class="text-[#0a6cf5] font-semibold">auth '+esc(s.prior_auth_number)+'</span>':''}${s.self_pay?' · <span class="font-semibold text-[#7c3aed]">Self-pay</span>':''}</div></div>
         <span class="inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap" style="background:${st[0]};color:${st[1]}">${st[2]}</span>
       </div>
       <div class="mt-2">${dx}</div>
       <div class="mt-1.5 border-t border-[#f1f3f7] pt-1.5">${lines}</div>
       <div class="flex items-center justify-between mt-2 pt-2 border-t border-[#f1f3f7]"><div class="text-[11px]">${acts}</div><div class="text-sm font-semibold">${money(s.total_cents)}</div></div>
-      <div class="flex flex-wrap gap-2 mt-2"><button type="button" onclick="printCms1500('superbill','${s.id}')" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[11px] font-semibold text-[#16201d]">Print CMS-1500</button>${(s.claim_id&&!claimAlreadySubmitted(s.claim_status||s.status))?`<button type="button" onclick="refreshClaimFromPayer('${String(s.claim_id).replace(/'/g,"\\'")}')" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[11px] font-semibold text-[#16201d]">Refresh from payer</button>`:''}</div>
+      <div class="flex flex-wrap gap-2 mt-2"><button type="button" onclick="printCms1500('superbill','${s.id}')" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[11px] font-semibold text-[#16201d]">Print CMS-1500</button>${((s.claim_id||(s.claim&&s.claim.id))&&!claimAlreadySubmitted(s.claim_status||(s.claim&&s.claim.status)||s.status))?`<button type="button" onclick="refreshClaimFromPayer('${String(s.claim_id||s.claim.id).replace(/'/g,"\\'")}')" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[11px] font-semibold text-[#16201d]">Refresh from payer</button>`:''}</div>
     </div>`;
   }
   window.setSuperbillStatus=async function(id,status){
@@ -8060,7 +8068,14 @@ HARD RULES:
     sbLines = s?(s.lines||[]).map(l=>({cpt:l.cpt,description:l.description||'',modifiers:l.modifiers||[],units:l.units,charge:((l.charge_cents||0)/100).toFixed(2),dx_pointers:l.dx_pointers||[]}))
             : [{cpt:'',description:'',modifiers:[],units:1,charge:'',dx_pointers:[1]}];
     const dos=s?s.date_of_service:(note?(note.encounter_date||new Date().toISOString().slice(0,10)):new Date().toISOString().slice(0,10));
-    const covOpts=['<option value="">Self-pay (no claim)</option>'].concat((window.__coverages||[]).filter(c=>c.status==='active').map(c=>`<option value="${c.id}" ${s&&s.insurance_id===c.id?'selected':''}>${esc(c.payer_name)} · ${RANKS[c.rank]||c.rank} · ${esc(c.member_id_masked||'')}</option>`)).join('');
+    // Netty 12/3: Bill to is an explicit choice. A new visit starts with nothing picked and Save refuses until a coverage
+    // or Self-pay is chosen. Self-pay bills this one visit to the patient (self_pay true, no coverage) and leaves the
+    // insurance on file alone. A saved visit opens on what it was saved with; one saved before R5 with no coverage
+    // reads as self-pay only when the chart is marked self-pay (the same rule approval uses).
+    const covList=(window.__coverages||[]).filter(c=>c.status==='active'||(s&&s.insurance_id===c.id));
+    const sbPat=(patients||[]).find(x=>x.id===(s?s.patient_id:selId))||(patients||[]).find(x=>x.id===selId)||{};
+    const billSel=!s?'':(s.self_pay===true?'__self_pay':(s.insurance_id&&covList.some(c=>c.id===s.insurance_id)?s.insurance_id:((s.self_pay!==false&&!s.insurance_id&&sbPat.billing_intent==='self_pay')?'__self_pay':'')));
+    const covOpts=[`<option value="" disabled ${billSel?'':'selected'}>Choose insurance or self-pay</option>`,`<option value="__self_pay" ${billSel==='__self_pay'?'selected':''}>Self-pay (no claim)</option>`].concat(covList.map(c=>`<option value="${c.id}" ${billSel===c.id?'selected':''}>${esc(c.payer_name)} · ${RANKS[c.rank]||c.rank} · ${esc(c.member_id_masked||'')}${c.status!=='active'?' · inactive':''}</option>`)).join('');
     const posOpts=Object.entries(PLACES_OF_SERVICE).map(([k,vv])=>`<option value="${k}" ${(s?s.place_of_service===k:k==='11')?'selected':''}>${vv}</option>`).join('');
     const stOpts=['draft','ready','void'].map(k=>`<option value="${k}" ${(s?s.status===k:(note&&note.status==='signed'?k==='ready':k==='draft'))?'selected':''}>${SUPERBILL_STATUS[k][2]}</option>`).join('');
     // Rendering provider. The roster is every active staff member with an NPI on file, so switching
@@ -8086,7 +8101,7 @@ HARD RULES:
         <label class="block text-xs font-semibold text-[#3d4a45]">Place of service<select id="sbPos" class="field mt-1 block w-full">${posOpts}</select></label>
         <label class="block text-xs font-semibold text-[#3d4a45]">Status<select id="sbStatus" class="field mt-1 block w-full">${stOpts}</select></label>
       </div>
-      <label class="block text-xs font-semibold text-[#3d4a45]">Bill to<select id="sbCoverage" class="field mt-1 block w-full">${covOpts}</select></label>
+      <label class="block text-xs font-semibold text-[#3d4a45]">Bill to<select id="sbCoverage" onchange="document.getElementById('sbBillErr')?.classList.add('hidden')" class="field mt-1 block w-full">${covOpts}</select><span id="sbBillErr" class="hidden block text-[11px] font-normal text-rose-600 mt-1">Choose who this visit bills to: an insurance on file, or Self-pay.</span></label>
       <div class="grid grid-cols-2 gap-3">
         <label class="block text-xs font-semibold text-[#3d4a45]">Rendering provider<select id="sbRenderer" onchange="sbPickRenderer()" class="field mt-1 block w-full">${rendOpts}</select></label>
         <label class="block text-xs font-semibold text-[#3d4a45]">Prior authorization number<input id="sbAuth" maxlength="50" value="${esc(s?s.prior_auth_number:'')}" placeholder="Only if the payer authorized this visit" class="field mt-1 block w-full">
@@ -8117,10 +8132,12 @@ HARD RULES:
   };
   window.saveSuperbill=async function(superbillId, noteId){
     const gv=(id)=>{const e=document.getElementById(id);return e?e.value:undefined;};
+    const billTo=gv('sbCoverage')||'';
+    if(!billTo){ document.getElementById('sbBillErr')?.classList.remove('hidden'); document.getElementById('sbCoverage')?.focus(); return; }
     const btn=document.getElementById('sbSave'); if(btn){btn.disabled=true;btn.textContent='Saving…';}
     const payload={
       date_of_service:gv('sbDos'), place_of_service:gv('sbPos'), status:gv('sbStatus'),
-      insurance_id:gv('sbCoverage')||undefined,
+      insurance_id:billTo==='__self_pay'?undefined:billTo, self_pay:billTo==='__self_pay',
       rendering_provider:gv('sbProvider'), rendering_npi:gv('sbNpi'),
       prior_auth_number:(gv('sbAuth')||'').trim(), note:gv('sbNote'),
       diagnoses:sbDx.filter(d=>(d.code||'').trim()).map(d=>({code:d.code.trim(),label:(d.label||'').trim()||undefined})),
