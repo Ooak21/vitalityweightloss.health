@@ -405,7 +405,7 @@
         <div><label class="text-xs text-[#6b7280] font-semibold">Referring doctor</label><select id="apReferProvider" class="field mt-1"><option value="">— any / unspecified —</option></select></div>
       </div>
       <div><label class="text-xs text-[#6b7280] font-semibold">First note (optional)</label><textarea id="apNote" data-grow rows="2" class="field mt-1" placeholder="How they came in, what they want…"></textarea></div>
-      <label class="flex items-start gap-2 text-sm text-[#3d4a45] cursor-pointer mt-1"><input id="apLogin" type="checkbox" class="w-4 h-4 mt-0.5 accent-[#0a6cf5]"><span>Create a patient portal login <span class="text-[#9aa0ab]">(needs an email · generates a temporary password to hand over)</span></span></label>
+      <label class="flex items-start gap-2 text-sm text-[#3d4a45] cursor-pointer mt-1"><input id="apLogin" type="checkbox" class="w-4 h-4 mt-0.5 accent-[#0a6cf5]"><span>Send a portal invitation <span class="text-[#9aa0ab]">(needs an email · emails a link where the patient sets their own password)</span></span></label>
       <div id="apRefRow" class="hidden rounded-xl border border-[#e6e9ee] p-3"><label class="text-xs text-[#6b7280] font-semibold">Referral or intake packet (optional)</label><div class="grid grid-cols-3 gap-2 mt-1"><select id="apRefType" class="field"><option value="referral">Referral</option><option value="intake_packet">Intake packet</option></select><input id="apRefFile" type="file" accept="application/pdf,image/*" class="field col-span-2 text-sm"></div><div class="text-[11px] text-[#9aa0ab] mt-1">Saved to the chart and listed in the referral queue under Documents to review.</div></div>
       <div id="apErr" class="text-sm text-rose-600 hidden"></div>
       <div id="apShared" class="hidden rounded-xl border border-[#cfe0ff] bg-[#eef4ff] p-3 text-sm text-[#16201d]"></div>
@@ -505,7 +505,7 @@
       flag_add:'Flag saved', flag_resolve:'Flag resolved', archive_patient:'Patient archived', restore_patient:'Patient restored',
       book_appt:'Appointment booked', update_appt:'Appointment saved', cancel_appt:'Appointment canceled', staff_checkin:'Checked in',
       referral_attempt:'Referral attempt saved', referral_close:'Referral closed', ledger_add:'Ledger entry saved', ledger_void:'Ledger entry voided',
-      publish_plan:'Plan published', set_my_alert:'Alert setting saved', create_login:'Portal login created' },
+      publish_plan:'Plan published', set_my_alert:'Alert setting saved', create_login:'Portal invitation sent', portal_invite:'Portal invitation sent' },
     'chart-notes': { create:'Note saved', update:'Note saved', sign:'Note signed', addendum:'Addendum saved', delete:'Note deleted' },
     'chart-lists': (b) => { const m=/^(allergy|family|med|problem|surgery|vitals)_(add|update|delete)$/.exec(b.action||''); return m ? SAVE_LIST_NOUNS[m[1]]+(m[2]==='delete'?' removed':' saved') : null; },
     'chart-docs': { record:'Document saved', update:'Document saved', delete:'Document deleted', mark_reviewed:'Marked reviewed',
@@ -2743,12 +2743,23 @@
     saveInfo(id,'address_state', next);
   };
   window.saveInfo = async function(id,field,v){
-    const p=patients.find(x=>x.id===id); if(!p)return; const was=p[field]; p[field]=v;
+    const p=patients.find(x=>x.id===id); if(!p)return; const was=p[field];
+    // Email changed (ported from Bloom crm.html a108424 saveInfo, 10/30): the portal login keeps the old email and an
+    // open invitation to the old email stops working, so staff are told to send a new one.
+    const emailMoved = field==='email' && String(was||'').trim().toLowerCase()!==String(v||'').trim().toLowerCase();
+    const inv=(window.__portalInv||{})[id], invOpen=!!(inv&&inv.ok!==false&&inv.status==='pending');
+    p[field]=v;
     const col={first:'first_name',last:'last_name'}[field]||field;
     // Read the server's answer (11/18). A refused save used to leave the new value on screen as if it had saved;
     // now the old value comes back and the saved notice says "not saved" with the reason.
     if(USE_CONVEX){ let ok=false; try{ const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'update_patient',patient_id:id,fields:{[col]:v}})}); const j=await r.json().catch(()=>({})); ok=r.ok&&j.ok!==false; }catch(e){ console.warn('saveInfo',e); }
-      if(!ok){ p[field]=was; if(selId===id) renderDetail(); } }
+      if(!ok){ p[field]=was; if(selId===id) renderDetail(); }
+      else if(emailMoved && (p.has_login || invOpen)){
+        loadPortalInviteStatus(id, true);
+        setTimeout(()=>alert(p.has_login
+          ? 'Email saved. This patient\'s portal login still uses the old email.\n\nUse Send Portal Invitation to send a set-password link to the new address.'
+          : 'Email saved. The open portal invitation went to the old email, so that link no longer works.\n\nUse Send Portal Invitation to send a new link to this address.'),50);
+      } }
     else if(USE_SUPABASE && window.__vitSb){ try{ await window.__vitSb.from('vit_patients').update({[col]:v}).eq('id',id); }catch(e){ console.warn('saveInfo',e); } }
     renderList();
   };
@@ -3246,8 +3257,9 @@
               <button onclick="openEmail()" class="${emailCls}">${skipNote?'':'✉ '}Send branded email</button>
               <button onclick="bookAppt('${p.id}')" class="px-4 py-2.5 rounded-xl border border-[#e6e9ee] text-[#16201d] font-semibold text-sm hover:bg-[#f1f3f7]">+ Book appointment</button>
               <button onclick="videoVisitNow('${p.id}')" class="px-4 py-2.5 rounded-xl border border-[#e6e9ee] text-[#16201d] font-semibold text-sm hover:bg-[#f1f3f7]" title="Start a video visit now, or book one for later with type Video visit">🎥 Video visit</button>
-              <button onclick="portalLogin('${p.id}',${!!p.has_login})" ${p.email?'':'title="Add an email first"'} class="px-4 py-2.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] font-semibold text-sm hover:bg-[#f1f3f7]">🔑 ${p.has_login?'Reset portal password':'Create portal login'}</button>
+              <button onclick="openPortalInvite('${p.id}')" title="Email or text the patient a link to set their portal password" class="px-4 py-2.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] font-semibold text-sm hover:bg-[#f1f3f7]">🔑 Send Portal Invitation</button>
             </div>
+            <div class="portal-inv-line mt-2 flex items-center gap-2 flex-wrap text-[12px] text-[#6b7280]" data-pid="${p.id}">${portalInviteLineHtml(p.id)}</div>
           </div>
           <!-- Plans -->
           <div>
@@ -3450,6 +3462,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     loadChartNotes(p.id);
     loadChartDocs(p.id);
     loadChartBilling(p.id);
+    loadPortalInviteStatus(p.id);
     loadChartConsents(p.id);
   }
 
@@ -3541,7 +3554,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
               ${infoRow(p,'crm_program','Program')}
           ${infoRow(p,'program','Clinical program')}
               <div class="flex items-center justify-between gap-3 px-4 py-2.5"><span class="text-xs text-[#6b7280]">Referred by</span><span class="text-sm cursor-pointer hover:bg-[#f4f6f8] rounded px-1.5 py-0.5 -mr-1 ${p.referred_by?'text-[#0a6cf5] font-medium':'text-[#9aa0ab] italic'}" title="Click to set the referral source" onclick="openReferPicker('${p.id}')">${p.referred_by?esc(p.referred_by.practice_name+(p.referred_by.provider_name?' · '+p.referred_by.provider_name:'')):'set referral source…'}</span></div>
-              <div class="flex items-center justify-between gap-3 px-4 py-2.5"><span class="text-xs text-[#6b7280]">Portal login</span><span class="text-sm ${p.has_login?'text-[#0a7a3d]':(p.has_thrive?'text-[#b9760a]':'text-[#9aa0ab]')}">${p.has_login?'Active':(p.has_thrive?'Thrive QR only':'Not set up')}</span></div>
+              <div class="flex items-center justify-between gap-3 px-4 py-2.5"><span class="text-xs text-[#6b7280]">Portal login</span><span class="portal-inv-status text-sm text-right" data-pid="${p.id}" style="color:${portalInviteColor(p.id)}">${esc(portalInviteStatusText(p.id))}</span></div>
               <div class="flex items-center justify-between gap-3 px-4 py-2.5"><span class="text-xs text-[#6b7280]">Patient since</span><span class="text-sm text-[#16201d]">${fmtDate(p.created)}</span></div>
               ${p.tags&&p.tags.length?`<div class="flex items-center justify-between gap-3 px-4 py-2.5"><span class="text-xs text-[#6b7280]">Tags</span><span class="text-sm text-[#16201d] flex flex-wrap gap-1 justify-end">${p.tags.map(t=>`<span class="badge b-active">${t}</span>`).join('')}</span></div>`:''}
             </div>
@@ -3612,6 +3625,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     loadChartNotes(p.id);
     loadChartDocs(p.id);
     loadChartBilling(p.id);
+    loadPortalInviteStatus(p.id);
     loadChartConsents(p.id);
     crmConsentView(p.id);
   }
@@ -8160,7 +8174,7 @@ HARD RULES:
     const first=v('apFirst'), last=v('apLast');
     if(!first && !last){ err.textContent='Enter at least a first or last name.'; err.classList.remove('hidden'); return; }
     const wantLogin=document.getElementById('apLogin').checked;
-    if(wantLogin && !v('apEmail')){ err.textContent='An email is required to create a portal login.'; err.classList.remove('hidden'); return; }
+    if(wantLogin && !v('apEmail')){ err.textContent='An email is required to send a portal invitation.'; err.classList.remove('hidden'); return; }
     const missing=[['apSex','sex'],['apAddr1','street address'],['apCity','city'],['apState','state'],['apZip','ZIP']].filter(([id])=>!v(id)).map(([,l])=>l);
     if(missing.length){ err.textContent='Still needed: '+missing.join(', ')+'.'; err.classList.remove('hidden'); return; }
     const ssnD=v('apSsn').replace(/\D/g,''); if(ssnD&&ssnD.length!==9){ err.textContent='An SSN is 9 digits.'; err.classList.remove('hidden'); return; }
@@ -8228,12 +8242,15 @@ HARD RULES:
         if(j.id && rfile && !document.getElementById('apRefRow').classList.contains('hidden')){ try{ await uploadChartFile(j.id, rfile, (document.getElementById('apRefType')||{}).value||'referral'); window.__refDocs=null; }catch(e){ alert('Patient added, but the referral file did not upload: '+e.message); } } }
       let loginMsg='';
       if(wantLogin && j.id){
+        // create_login sends the email invitation (contract: same as portal_invite with channel email).
         const lj=await provisionLogin(j.id);
         loginMsg = lj.ok
-          ? (lj.sent
-              ? `Portal login created. A set-password link was emailed to ${lj.email}. The patient sets their own password from that link.`
-              : `Portal login created for ${lj.email}, but the setup email could not be sent${lj.detail?': '+lj.detail:'.'} Check the email and resend from the patient's record.`)
-          : 'Patient added, but the portal login could not be created: '+(lj.error||'unknown error');
+          ? (lj.status==='pending'
+              ? `Portal invitation emailed to ${lj.sent_to_masked||'the chart email'}. The patient sets their own password from that link${lj.expires_at?', which expires '+invDate(lj.expires_at):''}.`
+              : (lj.sent
+                  ? `Portal invitation emailed to ${lj.email}. The patient sets their own password from that link.`
+                  : `The portal invitation for ${lj.email} could not be emailed${lj.detail?': '+lj.detail:'.'} Check the email and use Send Portal Invitation on the chart.`))
+          : 'Patient added, but the portal invitation could not be sent: '+(lj.error||'unknown error');
       }
       closeAddPatient();
       await loadData();
@@ -8256,16 +8273,98 @@ HARD RULES:
     const r=await fetch(`${SB}/functions/v1/vit-crm-data`,{method:'POST',headers:{'content-type':'application/json','apikey':ANON,'authorization':`Bearer ${ANON}`},body:JSON.stringify({action:'create_login',patient_id:id,password:password||undefined})});
     return r.json();
   }
-  window.portalLogin = async function(id, hasLogin){
-    if(hasLogin && !confirm('Resend the set-password link to this patient?')) return;
+  // ---- Send Portal Invitation (Netty 12/3) -------------------------------------------------------------------
+  // One chart action replaces Create portal login / Reset portal password. Staff pick Email (the chart email) or
+  // Text (the chart phone). Text is offered only when the backend says the clinic's existing patient SMS path
+  // would send to this patient (sms_available), otherwise it is disabled with the backend's reason. The status
+  // (portal_invite_status) shows under the action and in the Portal login row; Active only once a link was used.
+  window.__portalInv = window.__portalInv || {};
+  const __portalInvAt = {};
+  function invDate(x){ if(x==null||x==='') return ''; const t=typeof x==='number'?x:Date.parse(x); return isNaN(t)?'':new Date(t).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); }
+  function portalInviteText(st){
+    if(!st) return 'Checking…';
+    if(st.ok===false) return 'Invitation status not available';
+    if(st.status==='pending') return 'Invitation pending, sent '+invDate(st.sent_at)+', expires '+invDate(st.expires_at);
+    if(st.status==='expired') return 'Invitation expired '+invDate(st.expires_at);
+    // A login made before invitations existed comes back accepted with no date (login_without_invite).
+    if(st.status==='accepted') return st.accepted_at?'Portal active since '+invDate(st.accepted_at):'Accepted';
+    return 'Not invited';
+  }
+  function portalInviteStatusText(pid){
+    const st=window.__portalInv[pid], p=(patients||[]).find(x=>x.id===pid);
+    const t=portalInviteText(st);
+    return (st && st.ok!==false && st.status==='none' && p && p.has_thrive) ? t+', Thrive QR only' : t;
+  }
+  function portalInviteColor(pid){
+    const st=window.__portalInv[pid]; const k=st&&st.ok!==false?st.status:'';
+    return k==='accepted'?'#0a7a3d':(k==='pending'?'#b9760a':(k==='expired'?'#be123c':'#9aa0ab'));
+  }
+  function portalInviteLineHtml(pid){
+    const st=window.__portalInv[pid];
+    const resend=(st && st.ok!==false && (st.status==='pending'||st.status==='expired'))
+      ? `<button type="button" onclick="openPortalInvite('${esc(pid)}')" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] bg-white text-xs font-semibold text-[#0a6cf5] hover:bg-[#f1f3f7]">Resend</button>` : '';
+    return `<span>${esc(st?portalInviteText(st):'Checking portal invitation…')}</span>${resend}`;
+  }
+  function paintPortalInvite(pid){
+    document.querySelectorAll('.portal-inv-line').forEach(el=>{ if(el.dataset.pid===pid) el.innerHTML=portalInviteLineHtml(pid); });
+    document.querySelectorAll('.portal-inv-status').forEach(el=>{ if(el.dataset.pid===pid){ el.textContent=portalInviteStatusText(pid); el.style.color=portalInviteColor(pid); } });
+  }
+  async function fetchPortalInvite(pid){
+    try{ const j=await crmPost({action:'portal_invite_status',patient_id:pid}); return (j&&j.ok)?j:{ok:false,error:(j&&j.error)||'Could not load the invitation status.'}; }
+    catch(e){ return {ok:false,error:'Could not load the invitation status.'}; }
+  }
+  async function loadPortalInviteStatus(pid, force){
+    if(!pid) return;
+    if(!force && window.__portalInv[pid] && Date.now()-(__portalInvAt[pid]||0)<30000){ paintPortalInvite(pid); return; }
+    __portalInvAt[pid]=Date.now();
+    window.__portalInv[pid]=await fetchPortalInvite(pid);
+    paintPortalInvite(pid);
+  }
+  const PI_CANCEL='<button onclick="document.getElementById(\'listOverlay\').remove()" class="px-3 py-2 rounded-xl border border-[#e6e9ee] text-sm font-semibold text-[#3d4a45]">Cancel</button>';
+  window.openPortalInvite=async function(pid){
+    const p=patients.find(x=>x.id===pid); if(!p) return;
+    listModalShell('Send Portal Invitation','<div id="piBody" class="text-sm text-[#9aa0ab]">Loading…</div>',
+      PI_CANCEL+`<button id="piSend" disabled onclick="sendPortalInvite('${esc(pid)}')" class="px-4 py-2 rounded-xl text-white text-sm font-semibold disabled:opacity-50" style="background:#0a6cf5">Send invitation</button>`);
+    const st=await fetchPortalInvite(pid);
+    __portalInvAt[pid]=Date.now(); window.__portalInv[pid]=st; paintPortalInvite(pid);
+    const body=document.getElementById('piBody'); if(!body) return;
+    if(!st.ok){ body.innerHTML=`<div class="text-sm text-rose-600">${esc(st.error)}</div>`; return; }
+    const emailOk=st.email_available!==false && !!String(p.email||'').trim();
+    const smsOk=st.sms_available===true && !!String(p.phone||'').trim();
+    const pick=(st.channel==='sms'&&smsOk)?'sms':(emailOk?'email':(smsOk?'sms':''));
+    const emailWhy=String(p.email||'').trim()?'Email is not available for this chart.':'Add an email to the chart first.';
+    const smsWhy=st.sms_reason||(String(p.phone||'').trim()?'Text is not available for this patient.':'Add a phone number to the chart first.');
+    const opt=(val,label,detail,ok,why)=>`<label class="flex items-start gap-3 rounded-xl border border-[#e6e9ee] p-3 ${ok?'cursor-pointer hover:border-[#0a6cf5]/40':'opacity-60 cursor-not-allowed'}">
+        <input type="radio" name="piChannel" value="${val}" class="mt-1 accent-[#0a6cf5]" ${ok?'':'disabled'} ${pick===val?'checked':''}>
+        <span class="min-w-0"><span class="block text-sm font-semibold text-[#16201d]">${label}</span><span class="block text-[12px] text-[#6b7280] break-words">${esc(detail)}</span>${ok?'':`<span class="block text-[11px] text-[#9a5a00] mt-0.5">${esc(why)}</span>`}</span>
+      </label>`;
+    body.innerHTML=`<div class="text-[12px] text-[#6b7280]">${esc(portalInviteText(st))}</div>`
+      +opt('email','Email',p.email||'No email on file',emailOk,emailWhy)
+      +opt('sms','Text',p.phone||'No phone on file',smsOk,smsWhy)
+      +'<div class="text-[11px] text-[#9aa0ab]">The link lets the patient set their own portal password. A new invitation replaces any earlier link.</div>'
+      +'<div id="piErr" class="text-sm text-rose-600 hidden"></div>';
+    const btn=document.getElementById('piSend'); if(btn) btn.disabled=!pick;
+  };
+  window.sendPortalInvite=async function(pid){
+    const ch=(document.querySelector('input[name="piChannel"]:checked')||{}).value;
+    const err=document.getElementById('piErr'), btn=document.getElementById('piSend');
+    if(!ch){ if(err){ err.textContent='Pick Email or Text.'; err.classList.remove('hidden'); } return; }
+    if(btn){ btn.disabled=true; btn.textContent='Sending…'; }
     try{
-      const j=await provisionLogin(id);
-      if(!j.ok){ alert(j.error||'Could not create the portal login.'); return; }
-      await loadData();
-      alert(j.sent
-        ? `Portal login created.\n\nA set-password link was emailed to ${j.email}. The patient sets their own password from that link, then signs in at the patient portal. The link is single-use and expires in 7 days.`
-        : `Portal login created for ${j.email}, but the setup email could not be sent${j.detail?': '+j.detail:'.'}\n\nCheck the email address, then use this button again to resend.`);
-    }catch(e){ alert('Network error — please try again.'); }
+      const j=await crmPost({action:'portal_invite',patient_id:pid,channel:ch});
+      if(!j||!j.ok) throw new Error((j&&j.error)||'Could not send the invitation.');
+      window.__portalInv[pid]=Object.assign({}, window.__portalInv[pid]||{}, {ok:true,status:'pending',channel:j.channel||ch,sent_at:j.sent_at,expires_at:j.expires_at});
+      paintPortalInvite(pid);
+      const how=(j.channel||ch)==='sms'?'text':'email';
+      listModalShell('Portal invitation sent',
+        `<div class="text-sm text-[#16201d]">Sent by ${how} to ${esc(j.sent_to_masked||(how==='text'?'the chart phone':'the chart email'))}.</div>`
+        +(j.expires_at?`<div class="text-[12px] text-[#6b7280]">The link expires ${esc(invDate(j.expires_at))}. A new invitation replaces it.</div>`:''),
+        '<button onclick="document.getElementById(\'listOverlay\').remove()" class="px-4 py-2 rounded-xl text-white text-sm font-semibold" style="background:#0a6cf5">Done</button>');
+      loadPortalInviteStatus(pid, true);
+    }catch(e){
+      if(err){ err.textContent=e.message||'Could not send the invitation.'; err.classList.remove('hidden'); }
+      if(btn){ btn.disabled=false; btn.textContent='Send invitation'; }
+    }
   };
   async function rxLookup(drug){
     const body=$('#rxBody'); body.innerHTML='<div class="text-[#9aa0ab] py-8 text-center">Loading '+rxEsc(drug)+'…</div>';
