@@ -4122,31 +4122,28 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   ];
   let boardOpen = false;
   const BOARD_LANES = new Set(['intake','verification','schedule','follow_up','referral_auth','provider_review','collection','active']);
+  // Netty 12/3: a card moved to a queue stays in that queue until staff move it. The card is drawn
+  // in its saved queue key (pipeline_stage). lane and badges no longer place a card.
   function stageOf(p){
+    if (p && BOARD_LANES.has(p.pipeline_stage)) return p.pipeline_stage;
     if (p && BOARD_LANES.has(p.lane)) return p.lane;
-    return (p && p.pipeline_stage) || 'intake';
+    return 'intake';
   }
-  // Open Collection or Referral/Auth stays on the Active card as a badge. The board
-  // payload uses lane plus badges. open_tracks and open_items remain as fallbacks.
-  function openTracks(p){
-    const raw = p && (p.badges || p.open_tracks || p.open_items);
-    const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
-    return list.filter(k => k==='collection' || k==='referral_auth');
+  // Clinical status active. The card keeps its queue and shows a small "Active patient" tag.
+  function isActivePatient(p){
+    if (!p) return false;
+    if (typeof p.active_patient === 'boolean') return p.active_patient;
+    return p.status === 'active';
   }
   function applyBoardLane(p, stage){
-    const badge = (stage==='collection' || stage==='referral_auth') && (p.status==='active' || stageOf(p)==='active');
-    if (badge) { p.lane = 'active'; p.badges = [stage]; }
-    else { p.lane = stage; p.badges = []; p.pipeline_stage = stage; }
+    p.lane = stage; p.pipeline_stage = stage; p.badges = [];
     p.touched_by = null; p.touched_at = null; p.new_inquiry = false;
   }
-  function trackLabel(k){ return k==='collection' ? 'Collection' : (k==='referral_auth' ? 'Referral/Auth' : (k||'')); }
   function pipeLabel(k){ return (PIPE.find(s=>s.k===k)||{}).label || k || ''; }
   let boardStatusFilter = 'all';
   function cardMatchesBoardFilter(p){
     if(boardStatusFilter==='all') return true;
-    if(stageOf(p)===boardStatusFilter) return true;
-    if(stageOf(p)==='active' && openTracks(p).includes(boardStatusFilter)) return true;
-    return false;
+    return stageOf(p)===boardStatusFilter;
   }
   window.setBoardFilter = function(v){ boardStatusFilter = v || 'all'; renderBoard(); };
   // Archive column count, from the existing archived-records list. Refetched when 15s have passed
@@ -4189,7 +4186,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
                   :            'bg-white border border-[#e6e9ee] hover:border-[#0a6cf5]/60';
     const badge = touched ? `<span class="text-[9px] font-bold uppercase tracking-wide text-[#92400e] bg-[#fde68a] rounded px-1 py-0.5" title="Opened by ${esc(p.touched_by)} but not moved">👁 ${esc(touchFirst)}</span>`
                 : isNew ? '<span class="text-[9px] font-bold uppercase tracking-wide text-white bg-[#0a7a3d] rounded px-1 py-0.5">New</span>' : '';
-    const trackHtml = (_stg==='active' ? openTracks(p) : []).map(k=>`<span class="text-[9px] font-bold uppercase tracking-wide rounded px-1 py-0.5" style="color:${k==='collection'?'#be123c':'#6d28d9'};background:${k==='collection'?'#ffe4e6':'#ede9fe'}" title="Open item. This card stays on Active.">${trackLabel(k)}</span>`).join('');
+    const trackHtml = ((_stg==='referral_auth' || _stg==='collection') && isActivePatient(p)) ? '<span class="text-[9px] font-bold uppercase tracking-wide text-[#0a7a3d] bg-[#dcfce7] rounded px-1 py-0.5" title="This patient is active. The card stays in this queue until staff move it.">Active patient</span>' : '';
     const ageHtml = touched
       ? `<span class="text-[#92400e] font-semibold flex-shrink-0" title="Opened by ${esc(p.touched_by)}, not moved">👁 ${p.touched_at?rel(new Date(p.touched_at).toISOString()):'seen'}</span>`
       : isNew
