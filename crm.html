@@ -2312,6 +2312,7 @@
     if(boardOpen) renderBoard();
     const listEl=$('#list'); if(!listEl) return;
     const ql=($('#search').value||'').trim().toLowerCase();
+    const srSeq=(window.__srSeq=(window.__srSeq||0)+1);
     if(ql.length<2){
       listEl.innerHTML = `<div class="text-center px-4 pt-12 select-none">
         <div class="text-3xl mb-2 opacity-60">🔍</div>
@@ -2344,7 +2345,57 @@
         </div>
       </div>`;}).join('')
       : '<div class="text-center text-[#9aa0ab] text-sm py-10">No patient matches "'+esc(ql)+'"</div>';
+    listEl.insertAdjacentHTML('beforeend','<div id="searchArch"></div>');
+    archivedMatches(ql).then(hits=>{
+      if(srSeq!==window.__srSeq) return;
+      const host=document.getElementById('searchArch'); if(host) host.innerHTML=archRowsHtml(hits);
+    }).catch(()=>{});
   }
+  // Netty 12/3: archived clients show in patient search, tagged Archived, with a Restore button, so staff can
+  // find the existing account instead of adding a second one. Ported from Bloom crm.html a108424
+  // (archivedMatches, archRowsHtml, restoreFromSearch): a 60-second cache of list_archived, matched on
+  // name, email, DOB and phone like the live search.
+  function archPerson(a){ return ((a.first||'')+' '+(a.last||'')).trim(); }
+  async function archivedMatches(q){
+    const now=Date.now();
+    if(!window.__archCache||now-(window.__archAt||0)>60000){
+      try{
+        const j=await crmPost({action:'list_archived'});
+        if(j&&j.ok){ window.__archCache=j.patients||[]; window.__archAt=Date.now(); }
+      }catch(_){ window.__archCache=window.__archCache||[]; }
+    }
+    const ql=String(q||'').trim().toLowerCase(); if(ql.length<2) return [];
+    const digits=ql.replace(/\D/g,'');
+    return (window.__archCache||[]).filter(a=>{
+      const name=archPerson(a).toLowerCase();
+      const hay=(name+' '+(a.email||'')+' '+dobKeys(a.dob)).toLowerCase();
+      if(hay.includes(ql)) return true;
+      if(digits.length>=3){
+        const pd=String(a.phone||'').replace(/\D/g,'');
+        const dd=dobKeys(a.dob).replace(/[^\d ]/g,'');
+        if((pd&&pd.includes(digits))||(dd&&dd.split(' ').some(k=>k.includes(digits)))) return true;
+      }
+      return false;
+    }).slice(0,8);
+  }
+  function archRowsHtml(hits){
+    if(!hits.length) return '';
+    return '<div class="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#9aa0ab]">Archived</div>'
+      +hits.map(a=>{
+        const nm=archPerson(a)||'Patient';
+        return `<div class="border border-transparent rounded-xl px-3 py-2 mb-0.5 flex items-center justify-between gap-3"><div class="min-w-0"><div class="font-semibold text-[13px] truncate">${esc(nm)} <span class="badge b-inactive">Archived</span></div><div class="text-[11px] text-[#6b7280] mt-0.5">DOB ${esc(dobUS(a.dob))||'not on file'}</div></div><button type="button" onclick="restoreFromSearch('${esc(a.id)}')" class="shrink-0 px-3 py-1.5 rounded-lg border border-[#e6e9ee] bg-white text-xs font-semibold text-[#0a6cf5] hover:border-[#0a6cf5]/40">Restore</button></div>`;
+      }).join('');
+  }
+  window.restoreFromSearch=async function(id){
+    const j=await crmPost({action:'restore_patient',patient_id:id});
+    if(!j||!j.ok){ alert('Could not restore that record. Please try again.'); return; }
+    window.__archCache=null; window.__archAt=0;
+    const s=$('#search'); if(s) s.value='';
+    await loadData();
+    if(boardOpen) toggleBoard();
+    updateInquiryBadge(); kpis();
+    select(id);
+  };
   function select(id){ if(typeof veeActive!=='undefined'&&veeActive)veeStop(); selId=id; renderList(); renderDetail(); if(section!=='referrals') chartAlertsOnOpen(id); }
 
   function timeline(p){
@@ -5035,7 +5086,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try{
       const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'archive_patient',patient_id:id,reason:reason.trim()})});
       const j=await r.json(); if(!j||!j.ok) throw new Error((j&&j.error)||'failed');
-      selId=null;
+      selId=null; window.__archCache=null; window.__archAt=0;
       await loadData();
       renderDetail(); renderList(); if(boardOpen) renderBoard(); updateInquiryBadge(); kpis();
       alert(`${nm} archived.` + (j.sequences_stopped?` ${j.sequences_stopped} active email sequence(s) stopped.`:''));
@@ -5254,6 +5305,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try{
       const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'restore_patient',patient_id:id})});
       const j=await r.json(); if(!j||!j.ok) throw new Error((j&&j.error)||'failed');
+      window.__archCache=null; window.__archAt=0;
       await loadData();
       renderList(); if(boardOpen) renderBoard(); updateInquiryBadge(); kpis();
       openArchived();
