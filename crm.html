@@ -829,6 +829,12 @@
     const r=await fetch(CONVEX_URL+'/chart-billing',{ method:'POST', headers:await convexHeaders(), body:JSON.stringify(payload) });
     return await r.json().catch(()=>({ ok:false, error:'bad response' }));
   }
+  // Netty 12/3: a row whose chart was hard-deleted (patient_missing) says "Chart deleted" instead of "Unknown",
+  // has no chart link, and offers Void (superbill_status void, with a required reason).
+  function cqName(x){
+    if(x&&x.patient_missing) return '<span class="text-[#9aa0ab]" title="The chart for this visit was deleted">Chart deleted</span>';
+    return besc((x&&(x.patient||x.patient_name))||'Patient');
+  }
   async function loadClaimQueue(){
     const body=document.getElementById('claimBody'); if(!body) return;
     try{
@@ -878,7 +884,7 @@
             +'<button onclick="claimApprove(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Approve</button>');
         return '<div class="bg-white rounded-2xl border '+(approved?'border-emerald-200':'border-[#e6e9ee]')+' p-4 mb-2">'+
           '<div class="flex items-start justify-between gap-3 flex-wrap">'+
-            '<div><div class="font-semibold text-[#16201d]">'+besc(x.patient)+'</div>'+
+            '<div><div class="font-semibold text-[#16201d]">'+cqName(x)+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-0.5">DOS '+besc(x.date_of_service||'—')+aging+' · POS '+besc(x.place_of_service||'—')+' · '+besc(x.rendering_provider||'no rendering provider')+(x.self_pay?' · <span class="font-semibold text-[#7c3aed]">Self-pay</span>':'')+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-1">CPT '+cpt+' · Dx '+dx+(x.prior_auth_number?' · auth '+besc(x.prior_auth_number):'')+'</div>'+who+'</div>'+
             '<div class="text-right"><div class="font-display text-lg font-semibold">'+cqMoney(x.total_charge_cents)+'</div>'+
@@ -886,7 +892,9 @@
             '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full '+(x.queue_status==='ready_for_billing'?'bg-sky-100 text-sky-800':(approved?'bg-emerald-100 text-emerald-800':'bg-amber-100 text-amber-800'))+'">'+(x.queue_status==='ready_for_billing'?'Ready for Billing':(approved?(x.self_pay?'Approved, self-pay':'Approved, not sent'):'Needs review'))+'</span></div>'+
           '</div>'+
           hold+(x.ai_draft?cqAiBlock(x.ai_draft):'')+'<div id="cq-'+x.superbill_id+'" class="text-xs mt-2"></div>'+
-          '<div class="flex gap-2 justify-end mt-3">'+act+'</div>'+
+          '<div class="flex gap-2 justify-end mt-3">'+(x.patient_missing
+            ? '<button onclick="cqVoidVisit(\''+x.superbill_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#fecaca] text-[#be123c] text-xs font-semibold hover:bg-[#fef2f2]">Void</button>'
+            : act)+'</div>'+
         '</div>';
       };
       // Netty 10/29: a signed note lands here the moment it is signed. Code it (it then moves to review) or mark no bill.
@@ -894,7 +902,7 @@
         const aging=(x.aging_days!=null)?'<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ml-2 bg-slate-100 text-slate-600">'+x.aging_days+'d</span>':'';
         return '<div class="bg-white rounded-2xl border border-[#e6e9ee] p-4 mb-2">'+
           '<div class="flex items-start justify-between gap-3 flex-wrap">'+
-            '<div><div class="font-semibold text-[#16201d]">'+besc(x.patient)+'</div>'+
+            '<div><div class="font-semibold text-[#16201d]">'+cqName(x)+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-0.5">DOS '+besc(x.date_of_service||'—')+aging+' · '+besc((typeof NOTE_TYPE_LABELS!=='undefined'&&NOTE_TYPE_LABELS[x.encounter_type])||'Clinical note')+' · signed by '+besc(x.provider||'—')+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-1">'+(x.suggested?'Note supports CPT '+besc(x.suggested)+' · ':'')+'Dx '+((x.diagnoses||[]).map(besc).join(', ')||'none on the note')+'</div></div>'+
             '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-100 text-sky-800">'+(pill||'Signed, needs coding')+'</span>'+
@@ -902,9 +910,9 @@
           cqAiLine(x, aiOn)+
           '<div id="cqnb-'+x.note_id+'" class="text-xs mt-2"></div>'+
           '<div class="flex gap-2 justify-end mt-3">'+
-            (aiOn&&x.autocode&&x.autocode.status!=='running'?'<button onclick="cqAiRetry(\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#5b21b6] text-xs font-semibold hover:bg-violet-50">Try AI again</button>':'')+
+            (!x.patient_missing&&aiOn&&x.autocode&&x.autocode.status!=='running'?'<button onclick="cqAiRetry(\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#5b21b6] text-xs font-semibold hover:bg-violet-50">Try AI again</button>':'')+
             '<button onclick="cqNoBill(\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">No bill</button>'+
-            '<button onclick="cqCodeNote(\''+x.patient_id+'\',\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Code visit</button>'+
+            (x.patient_missing?'':'<button onclick="cqCodeNote(\''+x.patient_id+'\',\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Code visit</button>')+
           '</div></div>';
       };
       // Netty 11/9: signed by someone who can't bill. Never coded here: No bill, or send it to a provider to follow up.
@@ -912,7 +920,7 @@
         const aging=(x.aging_days!=null)?'<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ml-2 bg-slate-100 text-slate-600">'+x.aging_days+'d</span>':'';
         return '<div class="bg-white rounded-2xl border border-[#e6e9ee] p-4 mb-2">'+
           '<div class="flex items-start justify-between gap-3 flex-wrap">'+
-            '<div><div class="font-semibold text-[#16201d]">'+besc(x.patient)+'</div>'+
+            '<div><div class="font-semibold text-[#16201d]">'+cqName(x)+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-0.5">DOS '+besc(x.date_of_service||'—')+aging+' · '+besc((typeof NOTE_TYPE_LABELS!=='undefined'&&NOTE_TYPE_LABELS[x.encounter_type])||'Clinical note')+' · signed by '+besc(x.signed_by||'—')+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-1">'+besc(x.signed_by||'The signer')+' has no NPI on their staff record, so this visit cannot be billed under them.</div></div>'+
             '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">Can\'t bill</span>'+
@@ -920,9 +928,9 @@
           '<div id="cqnb-'+x.note_id+'" class="text-xs mt-2"></div>'+
           '<div id="cqsp-'+x.note_id+'" class="text-xs mt-2"></div>'+
           '<div class="flex gap-2 justify-end mt-3">'+
-            '<button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Open chart</button>'+
+            (x.patient_missing?'':'<button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Open chart</button>')+
             '<button onclick="cqNoBill(\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">No bill</button>'+
-            '<button onclick="cqSendProv(\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Send to a provider</button>'+
+            (x.patient_missing?'':'<button onclick="cqSendProv(\''+x.note_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Send to a provider</button>')+
           '</div></div>';
       };
       // Sent to a provider: stays here until that provider's task is done.
@@ -930,26 +938,26 @@
         const st=x.task_status==='doing'?['In progress','bg-sky-100 text-sky-800']:['To do','bg-amber-100 text-amber-800'];
         return '<div class="bg-white rounded-2xl border border-[#e6e9ee] p-4 mb-2">'+
           '<div class="flex items-start justify-between gap-3 flex-wrap">'+
-            '<div><div class="font-semibold text-[#16201d]">'+besc(x.patient)+'</div>'+
+            '<div><div class="font-semibold text-[#16201d]">'+cqName(x)+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-0.5">DOS '+besc(x.date_of_service||'—')+' · signed by '+besc(x.signed_by||'—')+'</div>'+
             '<div class="text-xs text-[#3d4a45] mt-1">Sent to <b>'+besc(x.to)+'</b> by '+besc(x.by)+(x.at?' · '+new Date(x.at).toLocaleDateString():'')+'</div>'+
             (x.message?'<div class="text-xs text-[#6b7280] mt-1">"'+besc(x.message)+'"</div>':'')+'</div>'+
             '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full '+st[1]+'">Provider task: '+st[0]+'</span>'+
           '</div>'+
-          '<div class="flex gap-2 justify-end mt-3"><button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Open chart</button></div></div>';
+          (x.patient_missing?'</div>':'<div class="flex gap-2 justify-end mt-3"><button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Open chart</button></div></div>');
       };
       // A claim Stedi or the payer rejected never reached adjudication, and timely filing keeps running.
       const rjCard=(x)=>{
         const aging=(x.aging_days!=null)?'<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ml-2 bg-slate-100 text-slate-600">'+x.aging_days+'d</span>':'';
         return '<div class="bg-white rounded-2xl border border-rose-200 p-4 mb-2">'+
           '<div class="flex items-start justify-between gap-3 flex-wrap">'+
-            '<div class="min-w-0"><div class="font-semibold text-[#16201d]">'+besc(x.patient)+'</div>'+
+            '<div class="min-w-0"><div class="font-semibold text-[#16201d]">'+cqName(x)+'</div>'+
             '<div class="text-xs text-[#6b7280] mt-0.5">DOS '+besc(x.date_of_service||'—')+aging+(x.payer_name?' · '+besc(x.payer_name):'')+(x.category?' · '+besc(x.category)+(x.status_code?':'+besc(x.status_code):''):'')+'</div>'+
             '<div class="text-xs text-[#be123c] mt-1">'+besc(x.message||'Rejected. See the claim on the chart.')+'</div></div>'+
             '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">Rejected, not adjudicated</span>'+
           '</div>'+
           '<div class="text-[11px] text-[#6b7280] mt-2">Fix the problem, void the coded visit on the chart, code it again and send it through review.</div>'+
-          '<div class="flex gap-2 justify-end mt-3"><button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Open chart</button></div></div>';
+          (x.patient_missing?'</div>':'<div class="flex gap-2 justify-end mt-3"><button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">Open chart</button></div></div>');
       };
       const qSeen=[], qReady=[];
       const qSeenKeys=new Set(), qReadyKeys=new Set();
@@ -974,9 +982,9 @@
         const aging=(x.aging_days!=null)?'<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ml-2 bg-slate-100 text-slate-600">'+x.aging_days+'d</span>':'';
         const dos=x.date_of_service||'';
         const who=x.provider||x.rendering_provider||x.signed_by||'';
-        const open=x.patient_id?'<div class="flex gap-2 justify-end mt-3"><button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Open chart</button></div>':'';
+        const open=(x.patient_id&&!x.patient_missing)?'<div class="flex gap-2 justify-end mt-3"><button onclick="cqOpenChart(\''+x.patient_id+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Open chart</button></div>':'';
         return '<div class="bg-white rounded-2xl border border-[#e6e9ee] p-4 mb-2"><div class="flex items-start justify-between gap-3 flex-wrap">'+
-          '<div><div class="font-semibold text-[#16201d]">'+besc(x.patient||x.patient_name||'Patient')+'</div>'+
+          '<div><div class="font-semibold text-[#16201d]">'+cqName(x)+'</div>'+
           '<div class="text-xs text-[#6b7280] mt-0.5">'+(dos?('DOS '+besc(dos)+aging):'No date of service')+(who?' · '+besc(who):'')+(x.visit_status?' · '+besc(String(x.visit_status)):'')+'</div></div>'+
           '<span class="text-[11px] font-semibold px-2.5 py-1 rounded-full '+tone+'">'+label+'</span></div>'+open+'</div>';
       };
@@ -1452,6 +1460,21 @@
     const el=document.getElementById('cqn-'+id); const why=el?el.value.trim():'';
     const j=await postClaimQ({ action:'claim_unapprove', superbill_id:id, reason:why||undefined });
     if(j&&j.ok) await loadClaimQueue(); else cqMsg(id,'<span class="text-rose-600 font-semibold">'+besc((j&&j.error)||'Could not withdraw.')+'</span>');
+  };
+  // Void a coded visit whose chart was deleted: the existing superbill_status void, with a required reason.
+  window.cqVoidVisit=function(id){
+    cqMsg(id,'<div class="rounded-xl bg-[#fef2f2] border border-[#fecaca] p-2.5 mt-1">'+
+      '<div class="text-[11px] font-semibold text-[#9f1239] mb-1.5">Void this visit? Its chart was deleted, so it can never be billed.</div>'+
+      '<input id="cqv-'+id+'" placeholder="Reason (required)" class="field w-full text-xs mb-2">'+
+      '<div class="flex gap-2 justify-end"><button onclick="cqMsg(\''+id+'\',\'\')" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[11px] font-semibold">Cancel</button>'+
+      '<button onclick="cqVoidVisitGo(\''+id+'\')" class="px-2.5 py-1 rounded-lg bg-[#be123c] text-white text-[11px] font-semibold">Void</button></div></div>');
+    const i=document.getElementById('cqv-'+id); if(i) i.focus();
+  };
+  window.cqVoidVisitGo=async function(id){
+    const el=document.getElementById('cqv-'+id); const why=el?el.value.trim():'';
+    if(!why){ if(el){ el.placeholder='Type the reason first'; el.focus(); } return; }
+    const j=await postClaimQ({ action:'superbill_status', superbill_id:id, status:'void', reason:why });
+    if(j&&j.ok) await loadClaimQueue(); else cqMsg(id,'<span class="text-rose-600 font-semibold">'+besc((j&&j.error)||'Could not void it.')+'</span>');
   };
   window.claimSend=function(id){
     const x=(window.__claimQueue||[]).find(q=>q.superbill_id===id);
