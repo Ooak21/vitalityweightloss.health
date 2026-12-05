@@ -238,9 +238,11 @@
 <div id="mainGrid" class="flex-1 grid grid-cols-1 md:grid-cols-[380px_1fr] gap-0 min-h-0">
   <!-- LIST -->
   <div id="listPane" class="border-r border-[#e6e9ee] flex flex-col min-h-0">
-    <div class="flex items-center gap-2 px-3 py-3 flex-shrink-0">
+    <div class="relative flex items-center gap-2 px-3 py-3 flex-shrink-0">
       <button id="listToggle" onclick="toggleList()" title="Collapse patient list" class="w-8 h-8 rounded-lg border border-[#e6e9ee] flex items-center justify-center text-[#6b7280] hover:bg-[#f1f3f7] hover:text-[#16201d] shrink-0 text-lg leading-none">«</button>
       <input id="search" class="field flex-1" placeholder="🔍 Search name, DOB, or patient ID…" autocomplete="off">
+      <button id="recentBtn" type="button" onclick="toggleRecent(event)" title="Recently opened charts" aria-haspopup="true" class="pt-only h-8 px-3 rounded-lg border border-[#e6e9ee] text-[#4b5563] text-xs font-semibold hover:bg-[#f1f3f7] shrink-0">Recent</button>
+      <div id="recentDrop" class="hidden absolute right-3 top-full -mt-1 z-30 w-72 max-h-80 overflow-y-auto bg-white border border-[#e6e9ee] rounded-xl shadow-lg py-1"></div>
       <span id="tabs" class="hidden"></span>
     </div>
     <!-- Expanded-sidebar quick actions: a compact row shown when the patient list is open -->
@@ -2396,7 +2398,44 @@
     updateInquiryBadge(); kpis();
     select(id);
   };
-  function select(id){ if(typeof veeActive!=='undefined'&&veeActive)veeStop(); selId=id; renderList(); renderDetail(); if(section!=='referrals') chartAlertsOnOpen(id); }
+  function select(id){ if(typeof veeActive!=='undefined'&&veeActive)veeStop(); selId=id; if(section!=='referrals'&&(patients||[]).some(x=>x.id===id)) rememberChart(id); renderList(); renderDetail(); if(section!=='referrals') chartAlertsOnOpen(id); }
+  // Netty 12/3: Recently Accessed Clients. The last 10 charts the signed-in user opened, newest first.
+  // localStorage keeps patient ids ONLY, per user (recent_charts:<email>); no names, no DOB. Names and DOB
+  // come from the loaded board at render time, and an id not on the board (archived, removed, another
+  // account) is not listed. Pattern read from Bloom crm.html a108424 rememberChart, without its name/DOB storage.
+  function recentKey(){ const e=String(window.__vitUserEmail||'').trim().toLowerCase(); return e?('recent_charts:'+e):''; }
+  function recentIds(){
+    const k=recentKey(); if(!k) return [];
+    try{ const a=JSON.parse(localStorage.getItem(k)||'[]'); return Array.isArray(a)?a.filter(x=>typeof x==='string'&&x):[]; }catch(_){ return []; }
+  }
+  function rememberChart(id){
+    const k=recentKey(); if(!k||!id) return;
+    const ids=[id].concat(recentIds().filter(x=>x!==id)).slice(0,20);
+    try{ localStorage.setItem(k, JSON.stringify(ids)); }catch(_){}
+  }
+  function recentPatients(){ return recentIds().map(id=>(patients||[]).find(p=>p.id===id)).filter(Boolean).slice(0,10); }
+  function renderRecent(){
+    const d=document.getElementById('recentDrop'); if(!d) return;
+    const rows=recentPatients();
+    d.innerHTML='<div class="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#9aa0ab]">Recently opened</div>'
+      +(rows.length?rows.map(p=>{
+        const nm=((p.first||'')+' '+(p.last||'')).trim()||p.display_id||'Patient';
+        return `<button type="button" onclick="pickRecent('${esc(p.id)}')" class="w-full text-left px-3 py-2 hover:bg-[#f4f6f8] flex items-center justify-between gap-3 ${p.id===selId?'bg-[#f5f9ff]':''}"><span class="font-semibold text-[13px] text-[#16201d] truncate">${esc(nm)}</span><span class="text-[11px] text-[#6b7280] shrink-0">DOB ${esc(dobUS(p.dob))||'not on file'}</span></button>`;
+      }).join(''):'<div class="px-3 py-3 text-[12px] text-[#9aa0ab]">No recently opened charts yet.</div>');
+  }
+  window.toggleRecent=function(ev){
+    if(ev) ev.stopPropagation();
+    const d=document.getElementById('recentDrop'); if(!d) return;
+    if(!d.classList.contains('hidden')){ d.classList.add('hidden'); return; }
+    renderRecent(); d.classList.remove('hidden');
+  };
+  window.pickRecent=function(id){
+    document.getElementById('recentDrop')?.classList.add('hidden');
+    if(boardOpen) toggleBoard();
+    select(id);
+  };
+  document.addEventListener('click',(e)=>{ const d=document.getElementById('recentDrop'); if(d&&!d.classList.contains('hidden')&&!e.target.closest('#recentDrop')&&!e.target.closest('#recentBtn')) d.classList.add('hidden'); });
+  addEventListener('keydown',(e)=>{ if(e.key==='Escape') document.getElementById('recentDrop')?.classList.add('hidden'); });
 
   function timeline(p){
     const items=[
@@ -5921,6 +5960,7 @@ HARD RULES:
     const grid=document.getElementById('mainGrid'), btn=document.getElementById('listToggle'),
           tabs=document.getElementById('tabs'), list=document.getElementById('list'), today=document.getElementById('todayPanel'),
           rail=document.getElementById('railTools'), exp=document.getElementById('expandTools'), search=document.getElementById('search');
+    { const rb=document.getElementById('recentBtn'); if(rb) rb.style.display=listOpen?'':'none'; document.getElementById('recentDrop')?.classList.add('hidden'); }
     if(listOpen){ grid.style.gridTemplateColumns=''; tabs.style.display=''; list.style.display=''; today.style.display=''; search.style.display=''; exp.style.display=''; rail.classList.add('hidden'); rail.classList.remove('flex'); updateInquiryBadge(); btn.textContent='«'; btn.title='Collapse patient list'; }
     else { grid.style.gridTemplateColumns='56px 1fr'; tabs.style.display='none'; list.style.display='none'; today.style.display='none'; search.style.display='none'; exp.style.display='none'; rail.classList.remove('hidden'); rail.classList.add('flex'); updateInquiryBadge(); btn.textContent='»'; btn.title='Show patient list'; }
     syncBodyDock();
