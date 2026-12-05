@@ -512,7 +512,7 @@
       fax_assign:'Fax filed to the chart', fax_create_patient:'Patient added from fax', fax_dismiss:'Fax dismissed' },
     'chart-billing': { insurance_add:'Insurance saved', insurance_update:'Insurance saved', insurance_delete:'Insurance removed',
       set_billing_intent:'Billing choice saved', superbill_save:'Superbill saved', superbill_status:'Superbill updated', superbill_delete:'Superbill deleted',
-      note_no_bill:'Marked no bill', note_send_to_provider:'Sent to a provider', claim_approve:'Claim approved', claim_unapprove:'Claim unapproved',
+      note_no_bill:'Marked no bill', note_send_to_provider:'Sent to a provider', claim_approve:'Claim approved', claim_unapprove:'Claim unapproved', create_claim:'Claim started',
       fee_save:'Fee saved', fee_delete:'Fee removed' },
     'referral-data': { add_note:'Note saved', add_practice:'Practice added', add_provider:'Provider added', update_practice:'Practice saved',
       update_provider:'Provider saved', set_stage:'Stage saved', set_referred_by:'Referral source saved' },
@@ -837,9 +837,54 @@
   }
   async function loadClaimQueue(){
     const body=document.getElementById('claimBody'); if(!body) return;
+    let j;
+    try{ j=await postClaimQ({ action:'claim_queue' }); }
+    catch(e){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+besc(e.message)+'</div>'; return; }
+    if(!j.ok){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">'+besc(j.error||'Not permitted.')+'</div>'; return; }
+    window.__cqData=j;
+    renderClaimQueue();
+  }
+  // Netty 12/3: sorting. The Visits table sorts on each of its first six column headers (ascending, then
+  // descending, with an arrow); one sort bar (field + direction) orders the coded-visit lanes. Both re-render
+  // from the last fetch. Empty values sort last either way; ties fall back to the date of service.
+  window.__cqVisitSort=window.__cqVisitSort||{key:'date',dir:'asc'};
+  window.__cqLaneSort=window.__cqLaneSort||{key:'date',dir:'asc'};
+  const CQ_NOTE_ORDER={none:0,draft:1,signed:2};
+  const CQ_CLAIM_ORDER={none:0,held:1,draft:2,ready:3,approved:4,submitted:5,paid:6,error:7,void:8};
+  // Service/Note type: the appointment type, plus the note type when the visit has one that reads differently.
+  function cqServiceLabel(x){
+    const nt=x.note_type||x.encounter_type; const ntl=nt?((typeof NOTE_TYPE_LABELS!=='undefined'&&NOTE_TYPE_LABELS[nt])||String(nt)):'';
+    const st=String(x.service_type||'');
+    return [st, ntl].filter((t,i,a)=>t&&a.findIndex(u=>String(u).toLowerCase()===String(t).toLowerCase())===i).join(' · ');
+  }
+  function cqSortVal(x,key){
+    if(key==='client') return x.patient_missing?'':String(x.patient_name||x.patient||'').toLowerCase();
+    if(key==='date') return String(x.date_of_service||'');
+    if(key==='service') return String(cqServiceLabel(x)||((x.lines||[])[0]||{}).cpt||'').toLowerCase();
+    if(key==='payer') return x.self_pay?'self-pay':String(x.payer_name||'').toLowerCase();
+    if(key==='note') return x.note_status in CQ_NOTE_ORDER?CQ_NOTE_ORDER[x.note_status]:'';
+    if(key==='claim') return x.claim_status in CQ_CLAIM_ORDER?CQ_CLAIM_ORDER[x.claim_status]:'';
+    return '';
+  }
+  function cqSortRows(arr, key, dir){
+    const m=dir==='desc'?-1:1;
+    return (arr||[]).slice().sort((a,b)=>{
+      const va=cqSortVal(a,key), vb=cqSortVal(b,key);
+      if(va===vb) return String(a.date_of_service||'').localeCompare(String(b.date_of_service||''));
+      if(va==='') return 1; if(vb==='') return -1;
+      return (va<vb?-1:1)*m;
+    });
+  }
+  window.cqVisitSort=function(key){
+    const s=window.__cqVisitSort;
+    window.__cqVisitSort = s.key===key ? {key, dir:s.dir==='asc'?'desc':'asc'} : {key, dir:'asc'};
+    renderClaimQueue();
+  };
+  window.cqLaneSortSet=function(key){ window.__cqLaneSort={key, dir:window.__cqLaneSort.dir}; renderClaimQueue(); };
+  window.cqLaneSortDir=function(){ const s=window.__cqLaneSort; window.__cqLaneSort={key:s.key, dir:s.dir==='asc'?'desc':'asc'}; renderClaimQueue(); };
+  function renderClaimQueue(){
+    const body=document.getElementById('claimBody'), j=window.__cqData; if(!body||!j) return;
     try{
-      const j=await postClaimQ({ action:'claim_queue' });
-      if(!j.ok){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">'+besc(j.error||'Not permitted.')+'</div>'; return; }
       window.__claimQueue=j.queue||[];
       const nc=j.needs_coding||[];
       // Netty 11/9: notes signed by staff who can't bill (no NPI on their staff record) and the ones sent on to a provider.
@@ -994,6 +1039,42 @@
         return statusCard(x, 'ready_for_billing');
       };
       const qHead=(label, n)=>'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-1 pb-1 px-1">'+label+' ('+n+')</div>';
+      // Netty 12/3: Visits. Every appointment marked complete (Vitality has no check-out stamp), with the note status
+      // and the claim status side by side. Create claim starts a held claim and opens the editor; it never touches the note.
+      const vs=window.__cqVisitSort, ls=window.__cqLaneSort;
+      const visits=cqSortRows(j.visits||[], vs.key, vs.dir);
+      const NOTE_LBL={none:'Not started',draft:'Draft',signed:'Signed'};
+      const NOTE_TONE={none:'bg-slate-100 text-slate-600',draft:'bg-amber-100 text-amber-800',signed:'bg-emerald-100 text-emerald-800'};
+      const CLAIM_LBL={none:'No claim',held:'Held for signed note',draft:'Draft',ready:'Ready for review',approved:'Approved',submitted:'Submitted',paid:'Paid',void:'Void',error:'Error'};
+      const CLAIM_TONE={none:'bg-slate-100 text-slate-600',held:'bg-amber-100 text-amber-800',draft:'bg-slate-100 text-slate-700',ready:'bg-sky-100 text-sky-800',approved:'bg-emerald-100 text-emerald-800',submitted:'bg-[#eef4ff] text-[#0a6cf5]',paid:'bg-emerald-100 text-emerald-800',void:'bg-slate-100 text-slate-500',error:'bg-rose-100 text-rose-700'};
+      const vPill=(txt,tone)=>'<span class="inline-block whitespace-nowrap text-[11px] font-semibold px-2 py-0.5 rounded-full '+tone+'">'+besc(txt)+'</span>';
+      const q1=(v)=>String(v==null?'':v).replace(/'/g,"\\'");
+      const vTh=(key,label)=>{ const on=vs.key===key;
+        return '<th class="py-2 pr-3 font-semibold" aria-sort="'+(on?(vs.dir==='asc'?'ascending':'descending'):'none')+'"><button type="button" onclick="cqVisitSort(\''+key+'\')" class="inline-flex items-center gap-1 '+(on?'text-[#16201d]':'text-[#6b7280]')+' hover:text-[#16201d]">'+label+(on?ic(vs.dir==='asc'?'sortUp':'sortDown',12):'')+'</button></th>'; };
+      const vAct=(v)=>{
+        if(v.patient_missing) return (v.superbill_id&&v.claim_status!=='void')?'<button onclick="cqVoidVisitPrompt(\''+q1(v.superbill_id)+'\')" class="px-3 py-1.5 rounded-xl border border-[#fecaca] text-[#be123c] text-xs font-semibold hover:bg-[#fef2f2]">Void</button>':'';
+        if(v.superbill_id && v.claim_status!=='none' && v.claim_status!=='void') return '<button onclick="cqOpenSuperbill(\''+q1(v.patient_id)+'\',\''+q1(v.superbill_id)+'\')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#16201d] text-xs font-semibold hover:bg-[#f1f3f7]">Open</button>';
+        return v.appointment_id?'<button onclick="cqCreateClaim(\''+q1(v.appointment_id)+'\',\''+q1(v.patient_id)+'\',this)" class="px-3 py-1.5 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-xs font-semibold hover:bg-[#0a6cf5]/10">Create claim</button>':'';
+      };
+      const vRow=(v)=>'<tr class="border-b border-[#f1f3f7] last:border-0">'+
+        '<td class="py-2 pr-3 font-semibold text-[#16201d]">'+cqName(v)+'</td>'+
+        '<td class="py-2 pr-3 whitespace-nowrap">'+besc(v.date_of_service||'Not set')+'</td>'+
+        '<td class="py-2 pr-3">'+besc(cqServiceLabel(v)||'Visit')+'</td>'+
+        '<td class="py-2 pr-3">'+(v.self_pay?'<span class="font-semibold text-[#7c3aed]">Self-pay</span>':besc(v.payer_name||'No payer on file'))+'</td>'+
+        '<td class="py-2 pr-3">'+vPill(NOTE_LBL[v.note_status]||NOTE_LBL.none, NOTE_TONE[v.note_status]||NOTE_TONE.none)+'</td>'+
+        '<td class="py-2 pr-3">'+vPill(CLAIM_LBL[v.claim_status]||CLAIM_LBL.none, CLAIM_TONE[v.claim_status]||CLAIM_TONE.none)+'</td>'+
+        '<td class="py-2 text-right whitespace-nowrap">'+vAct(v)+'</td></tr>';
+      const visitsHtml=qHead('Visits', visits.length)+(visits.length
+        ? '<div class="bg-white rounded-2xl p-3 mb-3 overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-[11px] text-[#6b7280] text-left border-b border-[#e6e9ee]">'
+          +vTh('client','Client')+vTh('date','Date of service')+vTh('service','Service/Note type')+vTh('payer','Payer')+vTh('note','Note status')+vTh('claim','Claim status')
+          +'<th class="py-2 text-right font-semibold">Actions</th></tr></thead><tbody>'+visits.map(vRow).join('')+'</tbody></table></div>'
+        : qEmpty);
+      const LANE_FIELDS=[['client','Client'],['date','Date of service'],['service','Service/Note type'],['payer','Payer']];
+      const laneSortBar='<div class="bg-white rounded-2xl p-3 mb-3 flex flex-wrap items-center gap-2">'+
+        '<label for="cqLaneSort" class="text-xs font-semibold text-[#3d4a45]">Sort the lanes by</label>'+
+        '<select id="cqLaneSort" onchange="cqLaneSortSet(this.value)" class="field w-auto py-1 text-xs">'+LANE_FIELDS.map(([k,l])=>'<option value="'+k+'"'+(ls.key===k?' selected':'')+'>'+l+'</option>').join('')+'</select>'+
+        '<button type="button" onclick="cqLaneSortDir()" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#16201d] text-xs font-semibold hover:bg-[#f1f3f7] inline-flex items-center gap-1">'+(ls.dir==='asc'?'Ascending':'Descending')+ic(ls.dir==='asc'?'sortUp':'sortDown',12)+'</button></div>';
+      const LS=(arr)=>cqSortRows(arr, ls.key, ls.dir);
       const qEmpty='<div class="bg-white rounded-2xl p-3 mb-2 text-sm text-[#6b7280]">None right now.</div>';
       const testBanner=window.__claimsMode==='test'?'<div class="rounded-2xl p-3 mb-3 text-xs font-semibold bg-[#fff7ed] border border-[#ffd9a8] text-[#9a5a00]">TEST MODE: Send to payer goes to the Stedi sandbox. No payer receives it and nothing is billed.</div>':'';
       const payBar='<div class="bg-white rounded-2xl p-3 mb-3 flex flex-wrap gap-2">'+
@@ -1007,18 +1088,20 @@
         payBar+
         testBanner+
         '<div class="bg-white rounded-2xl p-3 mb-3 text-xs text-[#6b7280]">Nothing is transmitted automatically. A claim only goes to the payer when someone presses <b>Send to payer</b> here.</div>'+
-        qHead('Client Seen, Note Not Written', qSeen.length)+(qSeen.length?qSeen.map(x=>statusCard(x,'seen_note_missing')).join(''):qEmpty)+
-        qHead('Ready for Billing', qReady.length)+(qReady.length?qReady.map(readyRow).join(''):qEmpty)+
-        (rjK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pb-1 px-1">Rejected, needs fixing ('+rjK.length+')</div>'+rjK.map(rjCard).join(''):'')+
+        visitsHtml+
+        laneSortBar+
+        qHead('Client Seen, Note Not Written', qSeen.length)+(qSeen.length?LS(qSeen).map(x=>statusCard(x,'seen_note_missing')).join(''):qEmpty)+
+        qHead('Ready for Billing', qReady.length)+(qReady.length?LS(qReady).map(readyRow).join(''):qEmpty)+
+        (rjK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pb-1 px-1">Rejected, needs fixing ('+rjK.length+')</div>'+LS(rjK).map(rjCard).join(''):'')+
         (ncK.length?'<div class="flex items-center justify-between gap-2 pb-1 px-1"><div class="text-[11px] font-semibold uppercase tracking-wide text-white/80">Signed, needs coding ('+ncK.length+')</div>'+
           (aiOn&&aiTodo?'<button id="cqAiAll" onclick="cqAiBacklog()" class="px-3 py-1 rounded-xl bg-white text-[#5b21b6] text-xs font-semibold hover:bg-violet-50">Draft codes with AI ('+aiTodo+')</button>':'')+
-          '</div><div id="cqAiMsg"></div>'+ncK.map(x=>ncCard(x)).join(''):'')+
-        (cbK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-3 pb-1 px-1">Signed by staff who can\'t bill ('+cbK.length+')</div>'+cbK.map(cbCard).join(''):'')+
-        (stpK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-3 pb-1 px-1">Sent to a provider ('+stpK.length+')</div>'+stpK.map(stpCard).join(''):'')+
-        (readyK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pb-1 px-1">Insurance · waiting on review ('+readyK.length+')</div>'+readyK.map(card).join(''):'')+
-        (apprK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-3 pb-1 px-1">Insurance · approved, ready to send ('+apprK.length+')</div>'+apprK.map(card).join(''):'')+
-        (spReadyK.length||spApprK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-4 pb-1 px-1">Self-pay visits · coded for records, retro coverage, and reimbursement ('+(spReadyK.length+spApprK.length)+')</div>'+spReadyK.map(card).join('')+spApprK.map(card).join(''):'')+
-        ((!rjK.length&&!ncK.length&&!cbK.length&&!stpK.length&&!readyK.length&&!apprK.length&&!spReadyK.length&&!spApprK.length&&!qSeen.length&&!qReady.length)?'<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">Nothing waiting. 🎉</div>':'');
+          '</div><div id="cqAiMsg"></div>'+LS(ncK).map(x=>ncCard(x)).join(''):'')+
+        (cbK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-3 pb-1 px-1">Signed by staff who can\'t bill ('+cbK.length+')</div>'+LS(cbK).map(cbCard).join(''):'')+
+        (stpK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-3 pb-1 px-1">Sent to a provider ('+stpK.length+')</div>'+LS(stpK).map(stpCard).join(''):'')+
+        (readyK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pb-1 px-1">Insurance · waiting on review ('+readyK.length+')</div>'+LS(readyK).map(card).join(''):'')+
+        (apprK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-3 pb-1 px-1">Insurance · approved, ready to send ('+apprK.length+')</div>'+LS(apprK).map(card).join(''):'')+
+        (spReadyK.length||spApprK.length?'<div class="text-[11px] font-semibold uppercase tracking-wide text-white/80 pt-4 pb-1 px-1">Self-pay visits · coded for records, retro coverage, and reimbursement ('+(spReadyK.length+spApprK.length)+')</div>'+LS(spReadyK).map(card).join('')+LS(spApprK).map(card).join(''):'')+
+        ((!visits.length&&!rjK.length&&!ncK.length&&!cbK.length&&!stpK.length&&!readyK.length&&!apprK.length&&!spReadyK.length&&!spApprK.length&&!qSeen.length&&!qReady.length)?'<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">Nothing waiting. 🎉</div>':'');
     }catch(e){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+besc(e.message)+'</div>'; }
   }
   window.cqMsg=function(id,html){ const el=document.getElementById('cq-'+id); if(el) el.innerHTML=html; };
@@ -1460,6 +1543,37 @@
     const el=document.getElementById('cqn-'+id); const why=el?el.value.trim():'';
     const j=await postClaimQ({ action:'claim_unapprove', superbill_id:id, reason:why||undefined });
     if(j&&j.ok) await loadClaimQueue(); else cqMsg(id,'<span class="text-rose-600 font-semibold">'+besc((j&&j.error)||'Could not withdraw.')+'</span>');
+  };
+  // Visits table: Void for a deleted chart (reason prompt), Open a coded visit in its chart, Create claim.
+  window.cqVoidVisitPrompt=async function(id){
+    const why=prompt('Void this visit? Its chart was deleted, so it can never be billed.\n\nReason (required):','');
+    if(why===null) return;
+    if(!why.trim()){ alert('A reason is required to void a visit.'); return; }
+    const j=await postClaimQ({ action:'superbill_status', superbill_id:id, status:'void', reason:why.trim() });
+    if(j&&j.ok) await loadClaimQueue(); else alert('Could not void it: '+((j&&j.error)||'unknown error'));
+  };
+  // Opens the chart on its Billing tab, and the existing coded-visit editor on that superbill when it is held, draft
+  // or ready (the statuses the editor can hold). An approved or sent one stays on the Billing tab.
+  window.cqOpenSuperbill=async function(pid, sbId){
+    document.getElementById('claimOverlay')?.remove();
+    await openFromBoard(pid);
+    let bj=null; try{ bj=await postBilling({action:'list',patient_id:pid}); }catch(e){ bj=null; }
+    if(bj&&bj.ok!==false){ window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
+    const bt=document.querySelector('#chartCard .chart-tab[data-ct="billing"]'); if(bt&&window.chartTab) window.chartTab('billing',bt);
+    const sb=(window.__superbills||[]).find(x=>x.id===sbId);
+    if(!sb){ alert('That coded visit is not on this chart any more. Reload Billing review.'); return; }
+    if(sb.status==='held'||sb.status==='draft'||sb.status==='ready') openSuperbillModal(sbId);
+  };
+  // Create claim (Netty 12/3): a held superbill for that appointment, payer from the chart's coverage unless the
+  // visit is self-pay. It never changes the provider's note. A second live one for the same patient and date is
+  // refused and the existing one opens instead.
+  window.cqCreateClaim=async function(apptId, pid, btn){
+    if(btn){ btn.disabled=true; btn.textContent='Creating…'; }
+    let j; try{ j=await postClaimQ({ action:'create_claim', appointment_id:apptId }); }catch(e){ j={ok:false,error:(e&&e.message)||'network error'}; }
+    if(j&&j.ok&&j.superbill_id){ await cqOpenSuperbill(pid, j.superbill_id); return; }
+    if(j&&j.superbill_id){ alert((j.error||'This visit already has a claim.')+'\n\nOpening it.'); await cqOpenSuperbill(pid, j.superbill_id); return; }
+    if(btn){ btn.disabled=false; btn.textContent='Create claim'; }
+    alert('Could not create the claim: '+((j&&j.error)||'unknown error'));
   };
   // Void a coded visit whose chart was deleted: the existing superbill_status void, with a required reason.
   window.cqVoidVisit=function(id){
@@ -3521,6 +3635,8 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     mobile:  '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
     headset: '<path d="M4 13.5v-1.5a8 8 0 0 1 16 0v1.5"/><rect x="3" y="13" width="4" height="6.5" rx="1.8"/><rect x="17" y="13" width="4" height="6.5" rx="1.8"/>',
     cal:     '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
+    sortUp:  '<path d="m6 15 6-6 6 6"/>',
+    sortDown:'<path d="m6 9 6 6 6-6"/>',
   };
   function ic(name, size){ size=size||20; return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="${size}" height="${size}" style="display:inline-block;vertical-align:middle;flex:0 0 auto">${ICON_PATH[name]||''}</svg>`; }
 
@@ -7624,7 +7740,7 @@ HARD RULES:
   const RANKS={ primary:'Primary', secondary:'Secondary', tertiary:'Tertiary' };
   const RELATIONSHIPS={ self:'Self', spouse:'Spouse', child:'Child', other:'Other' };
   const PLACES_OF_SERVICE={ '11':'11 · Office', '02':'02 · Telehealth (not home)', '10':'10 · Telehealth (patient home)', '12':'12 · Home', '19':'19 · Off-campus outpatient', '22':'22 · On-campus outpatient', '49':'49 · Independent clinic' };
-  const SUPERBILL_STATUS={ draft:['#f1f3f7','#3d4a45','Draft'], ready:['#eaf7ef','#0a7a3d','Ready to bill'], submitted:['#eef4ff','#0a6cf5','Submitted'], paid:['#eaf7ef','#0a7a3d','Paid'], void:['#fef2f2','#be123c','Void'] };
+  const SUPERBILL_STATUS={ held:['#fff7ed','#9a5a00','Held for signed note'], draft:['#f1f3f7','#3d4a45','Draft'], ready:['#eaf7ef','#0a7a3d','Ready to bill'], submitted:['#eef4ff','#0a6cf5','Submitted'], paid:['#eaf7ef','#0a7a3d','Paid'], void:['#fef2f2','#be123c','Void'] };
   // Codes this clinic actually uses. Not a fee schedule — charges come from Netty, per payer contract.
   const COMMON_CPT=[
     ['99202','New patient office visit, straightforward (15-29 min)'],['99203','New patient office visit, low complexity (30-44 min)'],
@@ -7903,7 +8019,7 @@ HARD RULES:
     // Submit is offered ONLY on a superbill marked ready. Coding it and sending it are two decisions,
     // and collapsing them is how an unfinished draft becomes a claim.
     const submitAct=(window.__canCode&&s.status==='ready'&&!s.self_pay)?` · <button onclick="submitClaimForSuperbill('${s.id}')" class="text-[#0a7a3d] font-semibold hover:underline">submit claim</button>`:'';
-    const acts=(window.__canCode&&!locked)?`<button onclick="openSuperbillModal('${s.id}')" class="text-[#0a6cf5] hover:underline">edit</button> · <button onclick="setSuperbillStatus('${s.id}','${s.status==='ready'?'draft':'ready'}')" class="text-[#6b7280] hover:underline">${s.status==='ready'?'back to draft':'mark ready'}</button>${submitAct} · <button onclick="setSuperbillStatus('${s.id}','void')" class="text-[#6b7280] hover:underline">void</button> · <button onclick="deleteSuperbill('${s.id}')" class="text-[#be123c] hover:underline">delete</button>`:'';
+    const acts=(window.__canCode&&!locked)?`<button onclick="openSuperbillModal('${s.id}')" class="text-[#0a6cf5] hover:underline">edit</button> · ${s.status==='held'?'<span class="text-[#9a5a00]">waiting for the signed note</span>':`<button onclick="setSuperbillStatus('${s.id}','${s.status==='ready'?'draft':'ready'}')" class="text-[#6b7280] hover:underline">${s.status==='ready'?'back to draft':'mark ready'}</button>`}${submitAct} · <button onclick="setSuperbillStatus('${s.id}','void')" class="text-[#6b7280] hover:underline">void</button> · <button onclick="deleteSuperbill('${s.id}')" class="text-[#be123c] hover:underline">delete</button>`:'';
     return `<div class="border border-[#e6e9ee] rounded-xl p-3">
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0"><div class="text-sm font-semibold text-[#16201d]">${esc(s.date_of_service)} · ${esc(PLACES_OF_SERVICE[s.place_of_service]||('POS '+s.place_of_service))}</div>
@@ -8100,7 +8216,8 @@ HARD RULES:
     const billSel=!s?'':(s.self_pay===true?'__self_pay':(s.insurance_id&&covList.some(c=>c.id===s.insurance_id)?s.insurance_id:((s.self_pay!==false&&!s.insurance_id&&sbPat.billing_intent==='self_pay')?'__self_pay':'')));
     const covOpts=[`<option value="" disabled ${billSel?'':'selected'}>Choose insurance or self-pay</option>`,`<option value="__self_pay" ${billSel==='__self_pay'?'selected':''}>Self-pay (no claim)</option>`].concat(covList.map(c=>`<option value="${c.id}" ${billSel===c.id?'selected':''}>${esc(c.payer_name)} · ${RANKS[c.rank]||c.rank} · ${esc(c.member_id_masked||'')}${c.status!=='active'?' · inactive':''}</option>`)).join('');
     const posOpts=Object.entries(PLACES_OF_SERVICE).map(([k,vv])=>`<option value="${k}" ${(s?s.place_of_service===k:k==='11')?'selected':''}>${vv}</option>`).join('');
-    const stOpts=['draft','ready','void'].map(k=>`<option value="${k}" ${(s?s.status===k:(note&&note.status==='signed'?k==='ready':k==='draft'))?'selected':''}>${SUPERBILL_STATUS[k][2]}</option>`).join('');
+    // A held claim (Create claim, Netty 12/3) moves to ready only when the provider signs the note, so it offers held or void.
+    const stOpts=(s&&s.status==='held'?['held','void']:['draft','ready','void']).map(k=>`<option value="${k}" ${(s?s.status===k:(note&&note.status==='signed'?k==='ready':k==='draft'))?'selected':''}>${SUPERBILL_STATUS[k][2]}</option>`).join('');
     // Rendering provider. The roster is every active staff member with an NPI on file, so switching
     // the renderer (some payers will only accept the NP for a given service) is a pick, not a re-key
     // of a 10-digit number. Free text stays available under "Someone else" because a locum or a newly
