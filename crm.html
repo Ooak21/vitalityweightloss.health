@@ -3302,7 +3302,7 @@
           </div>
           <div id="veeTranscriptBody" class="p-4 max-h-64 overflow-y-auto space-y-2 text-sm text-[#16201d]"></div>
           <div id="veeTranscriptActions" class="hidden px-4 py-2.5 border-t border-[#eef1f4] flex items-center gap-3 flex-wrap">
-            <button type="button" id="veeGenNoteBtn" onclick="veeGenerateNote()" class="px-3 py-1.5 rounded-lg bg-[#0a6cf5] text-white font-semibold text-xs hover:bg-[#0856c8]">✨ Generate chart note</button>
+            <button type="button" id="veeGenNoteBtn" onclick="veeGenerateNote()" class="px-3 py-1.5 rounded-lg bg-[#0a6cf5] text-white font-semibold text-xs hover:bg-[#0856c8]">✨ Generate encounter note</button>
             <button type="button" onclick="veeCopyTranscript()" class="px-3 py-1.5 rounded-lg border border-[#e6e9ee] text-[#16201d] font-semibold text-xs hover:bg-[#f1f3f7]">Copy transcript</button>
             <span id="veeTranscriptConfirm" class="text-xs text-[#6b7280]"></span>
           </div>
@@ -3311,13 +3311,15 @@
         <div class="glass border border-[#e6e9ee] rounded-2xl overflow-hidden mb-6" id="chartCard">
           <div class="flex items-center gap-1 px-4 pt-2.5 border-b border-[#eef1f4]">
             <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#0a6cf5] border-b-2 border-[#0a6cf5] -mb-px" data-ct="summary" onclick="chartTab('summary',this)">Summary</button>
-            <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#6b7280] border-b-2 border-transparent -mb-px" data-ct="notes" onclick="chartTab('notes',this)">Notes</button>
+            <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#6b7280] border-b-2 border-transparent -mb-px" data-ct="chartnotes" onclick="chartTab('chartnotes',this)">Chart Notes</button>
+            <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#6b7280] border-b-2 border-transparent -mb-px" data-ct="notes" onclick="chartTab('notes',this)">Encounters</button>
             <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#6b7280] border-b-2 border-transparent -mb-px" data-ct="docs" onclick="chartTab('docs',this)">Documents</button>
             <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#6b7280] border-b-2 border-transparent -mb-px" data-ct="billing" onclick="chartTab('billing',this)">Billing</button>
             <button class="chart-tab px-3.5 py-2.5 text-sm font-semibold text-[#6b7280] border-b-2 border-transparent -mb-px" data-ct="consents" onclick="chartTab('consents',this)">Consents</button>
           </div>
           <div class="p-5">
             <div id="chartTabSummary"><div id="chartListsPanel"></div></div>
+            <div id="chartTabChartnotes" class="hidden">${chartNotesTabHtml(p)}</div>
             <div id="chartTabNotes" class="hidden"><div id="chartNotesPanel"></div></div>
             <div id="chartTabDocs" class="hidden"><div id="chartDocsPanel"></div></div>
             <div id="chartTabBilling" class="hidden"><div id="chartBillingPanel"></div></div>
@@ -5100,14 +5102,15 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
       if(box.isConnected && box.dataset.pid===id) box.innerHTML='<div class="text-[11px] text-[#9aa0ab]">Status history is not available yet.</div>';
     }
   }
-  async function addNote(id){ const el=$('#noteInput'); const v=(el?el.value:'').trim(); if(!v)return; const p=patients.find(x=>x.id===id); if(!p)return;
+  async function addNote(id, inputId){ const el=document.getElementById(inputId||'noteInput'); const v=(el?el.value:'').trim(); if(!v)return; const p=patients.find(x=>x.id===id); if(!p)return;
     if(el) el.disabled=true;
     try{
       const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'add_note',patient_id:id,body:v})});
       const j=await r.json(); if(!j||!j.ok) throw new Error((j&&j.error)||'failed');
-      p.notes=p.notes||[]; p.notes.push({type:'staff',author:j.author,auto:false,ts:j.ts||Date.now(),body:v}); // real author (logged-in staff), now persisted server-side
+      p.notes=p.notes||[]; p.notes.push({type:'staff',author:j.author,auto:false,ts:j.ts||Date.now(),body:v,typed:true}); // real author (logged-in staff), now persisted server-side
       if(el){ el.value=''; el.disabled=false; }
       renderDetail(); renderList();
+      if(inputId==='chartNoteInput'){ const b=document.querySelector('#chartCard .chart-tab[data-ct="chartnotes"]'); if(b) chartTab('chartnotes', b); }
     }catch(e){ console.warn('add_note',e); if(el) el.disabled=false; alert('Could not save the note. Please try again.'); }
   }
 
@@ -5732,21 +5735,21 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     const pid=selId; if(!pid){ alert('Open a patient first.'); return; }
     const transcript=turns.map(t=>(t.role==='provider'?'Dr. DeBry':'Vee')+': '+t.text).join('\n');
     const btn=document.getElementById('veeGenNoteBtn'), conf=document.getElementById('veeTranscriptConfirm');
-    if(btn){ btn.disabled=true; btn.textContent='Structuring note…'; }
+    if(btn){ btn.disabled=true; btn.textContent='Structuring encounter note…'; }
     if(conf) conf.textContent='';
     try{
       const r=await fetch(CONVEX_URL+'/consult-note',{ method:'POST', headers:await convexHeaders(), body:JSON.stringify({patient_id:pid, transcript}) });
       const j=await r.json();
       if(j.ok){
-        if(conf) conf.textContent='Draft note added to the chart below - review and sign it.';
+        if(conf) conf.textContent='Draft encounter note added under Encounters below. Review and sign it.';
         await loadChartNotes(pid);
         const nt=document.querySelector('.chart-tab[data-ct="notes"]'); if(nt&&window.chartTab) window.chartTab('notes', nt);
       } else {
-        const msg=j.error||'Could not generate note';
-        alert(/provider/i.test(msg) ? ('A provider account is required to write a chart note.\n\n'+msg) : ('Could not generate note: '+msg));
+        const msg=j.error||'Could not generate encounter note';
+        alert(/provider/i.test(msg) ? ('A provider account is required to write an encounter note.\n\n'+msg) : ('Could not generate encounter note: '+msg));
       }
-    }catch(e){ alert('Could not generate note: '+e.message); }
-    finally{ if(btn){ btn.disabled=false; btn.textContent='✨ Generate chart note'; } }
+    }catch(e){ alert('Could not generate encounter note: '+e.message); }
+    finally{ if(btn){ btn.disabled=false; btn.textContent='✨ Generate encounter note'; } }
   };
   // Staff-mode status for Vee (Netty 9/23: "provide status of a patient, any pending appointments"): what the record says
   // is scheduled and pending, from data already loaded in the CRM. Vee answers from this and nothing else.
@@ -6322,7 +6325,7 @@ HARD RULES:
     // do not want to make easy. Offered to the biller (admin) as well as the provider, matching the
     // server rule in billing.ts.
     if(n.canCode) acts.push(`<button onclick="codeVisitFromNote('${n.id}')" class="text-[#0a6cf5] text-xs font-semibold hover:underline">Code visit</button>`);
-    acts.push(`<button onclick="printChartNote('${n.id}')" class="text-[#6b7280] text-xs font-semibold hover:underline">🖨 Note</button>`);
+    acts.push(`<button onclick="printChartNote('${n.id}')" class="text-[#6b7280] text-xs font-semibold hover:underline">🖨 Encounter note</button>`);
     // The packet is what a prior authorization or a payer audit asks for: the note PLUS the chart
     // context that establishes medical necessity. Netty attaches this to a PA submission.
     acts.push(`<button onclick="printChartPacket('${n.id}')" class="text-[#0a6cf5] text-xs font-semibold hover:underline">📄 Chart packet</button>`);
@@ -6418,7 +6421,7 @@ HARD RULES:
     const p=(patients||[]).find(x=>x.id===pid)||{};
     const nm=((p.first||'')+' '+(p.last||'')).trim()||p.name||'Patient';
     const dob=p.dob?dobUS(p.dob):'Not recorded';
-    // Make sure the chart context is loaded even when the packet is printed straight off the Notes tab.
+    // Make sure the chart context is loaded even when the packet is printed straight off the Encounters tab.
     if(!window.__chartProblems) { try{ await loadChartLists(pid); }catch(e){} }
     let coverages=window.__coverages;
     if(!coverages){ try{ const b=await postBilling({action:'list',patient_id:pid}); coverages=(b&&b.coverages)||[]; }catch(e){ coverages=[]; } }
@@ -6558,12 +6561,12 @@ HARD RULES:
 
   async function loadChartNotes(pid){
     const box=document.getElementById('chartNotesPanel'); if(!box) return;
-    box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Loading notes…</div>');
-    let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load notes.</div>'); return; }
-    if(!j || j.ok===false){ box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Clinical notes are available to providers and admins.</div>'); return; }
+    box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Loading encounters…</div>');
+    let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load encounters.</div>'); return; }
+    if(!j || j.ok===false){ box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Encounter notes are available to providers and admins.</div>'); return; }
     window.__chartNotes=j.notes||[];
     const list=window.__chartNotes.length?window.__chartNotes.map(renderNoteCard).join(''):'<div class="text-sm text-[#9aa0ab]">No encounter notes yet.</div>';
-    const newBtn=j.canWrite?`<button onclick="openNoteEditor('${pid}')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">+ New note</button>`:'';
+    const newBtn=j.canWrite?`<button onclick="openNoteEditor('${pid}')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">+ New encounter</button>`:'';
     box.innerHTML=chartSection('Encounter notes', newBtn, `<div class="space-y-3">${list}</div>`);
   }
   function soapFields(){
@@ -6803,7 +6806,7 @@ HARD RULES:
     const hasPrior=(window.__chartNotes||[]).some(x=>x.status==='signed');
     const carryBtn=(isNew&&hasPrior)?`<button onclick="carryForwardNote()" class="px-3 py-2 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-sm font-semibold hover:bg-[#0a6cf5]/10" title="Copy the review of systems, exam, diagnoses, education, prevention and follow-up from the last signed note. Findings that justify this visit are never carried.">Carry forward</button>`:'';
     const visitVal=note?(note.visit_type||''):'';
-    ov.innerHTML=`<div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl my-6"><div class="flex items-center justify-between p-4 border-b border-[#e6e9ee]"><div><div class="font-display text-lg font-semibold">${isNew?'New encounter note':'Edit draft'}</div><div class="text-xs text-[#6b7280]">${esc(pname)}</div></div><button onclick="document.getElementById('noteOverlay').remove()" class="text-[#9aa0ab] hover:text-[#16201d] text-2xl leading-none">×</button></div>
+    ov.innerHTML=`<div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl my-6"><div class="flex items-center justify-between p-4 border-b border-[#e6e9ee]"><div><div class="font-display text-lg font-semibold">${isNew?'New encounter note':'Edit encounter draft'}</div><div class="text-xs text-[#6b7280]">${esc(pname)}</div></div><button onclick="document.getElementById('noteOverlay').remove()" class="text-[#9aa0ab] hover:text-[#16201d] text-2xl leading-none">×</button></div>
       <div class="p-5 space-y-3"><div class="flex gap-3 flex-wrap items-end"><label class="text-xs font-semibold text-[#3d4a45]">Encounter type<select id="noteType" class="field mt-1 block">${typeOpts}</select></label><label class="text-xs font-semibold text-[#3d4a45]">Visit type<select id="noteVisitType" onchange="renderMdm()" class="field mt-1 block"><option value="">Not set</option><option value="new" ${visitVal==='new'?'selected':''}>New patient</option><option value="established" ${visitVal==='established'?'selected':''}>Established</option></select></label><label class="text-xs font-semibold text-[#3d4a45]">Date of service<input id="noteDate" type="date" value="${dateVal}" class="field mt-1 block"></label><label class="text-xs font-semibold text-[#3d4a45]">Location<input id="noteLocation" class="field mt-1 block" placeholder="Office"></label><button onclick="applyNoteTemplate()" class="px-3 py-2 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-sm font-semibold hover:bg-[#0a6cf5]/10">Use template</button>${carryBtn}</div>${noteRefStrip()}
       <label class="flex items-center gap-2 text-xs text-[#3d4a45]"><input type="checkbox" id="noteMedRec" class="rounded"> Medication list reviewed and updated at this encounter</label>
       ${soapFields()}${emFields()}</div>
@@ -6907,9 +6910,20 @@ HARD RULES:
   }
   // Tab switch for the unified Clinical Chart card.
   window.chartTab=function(name, el){
-    ['summary','notes','docs','billing','consents'].forEach(n=>{ const c=document.getElementById('chartTab'+n.charAt(0).toUpperCase()+n.slice(1)); if(c) c.classList.toggle('hidden', n!==name); });
+    ['summary','chartnotes','notes','docs','billing','consents'].forEach(n=>{ const c=document.getElementById('chartTab'+n.charAt(0).toUpperCase()+n.slice(1)); if(c) c.classList.toggle('hidden', n!==name); });
     document.querySelectorAll('#chartCard .chart-tab').forEach(b=>{ const on=(b===el)||(b.dataset.ct===name); b.classList.toggle('text-[#0a6cf5]',on); b.classList.toggle('border-[#0a6cf5]',on); b.classList.toggle('text-[#6b7280]',!on); b.classList.toggle('border-transparent',!on); });
   };
+  // Netty 12/3: the Chart Notes tab holds the notes a person typed (typed:true on the board notes), newest
+  // first, with the author and the date and time. Automated updates stay in the timeline. The box at the top
+  // saves through the existing staff note path (add_note). Body and author are escaped.
+  function chartNotesTabHtml(p){
+    const tsOf=(n)=>{ const t=typeof n.ts==='number'?n.ts:Date.parse(n.ts); return isNaN(t)?0:t; };
+    const when=(n)=>{ const t=tsOf(n); return t?new Date(t).toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):''; };
+    const rows=(p.notes||[]).filter(n=>n&&n.typed===true).slice().sort((a,b)=>tsOf(b)-tsOf(a));
+    const list=rows.length?rows.map(n=>`<div class="border border-[#e6e9ee] rounded-xl p-3.5"><div class="flex items-center justify-between gap-3"><span class="text-[12px] font-semibold text-[#16201d] truncate">${esc(n.author||'Staff')}</span><span class="text-[11px] text-[#6b7280] shrink-0">${esc(when(n))}</span></div><div class="text-sm text-[#16201d] mt-1.5 whitespace-pre-wrap break-words">${esc(n.body)}</div></div>`).join(''):'<div class="text-sm text-[#9aa0ab]">No chart notes yet.</div>';
+    const box=`<div class="flex gap-2 mb-4"><textarea id="chartNoteInput" data-grow rows="1" class="field resize-none" placeholder="Add a note… (Shift+Enter for a new line)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();addNote('${p.id}','chartNoteInput')}"></textarea><button onclick="addNote('${p.id}','chartNoteInput')" class="px-4 py-2 rounded-lg bg-[#f1f3f7] border border-[#e6e9ee] text-sm font-medium hover:border-[#0a6cf5]/40">Add</button></div>`;
+    return chartSection('Chart notes', '', box+`<div class="space-y-3">${list}</div>`);
+  }
   // One consistent section wrapper inside the chart card (replaces the old separate glass boxes).
   function chartSection(title, addBtn, body){
     return `<div class="pb-4 mb-4 border-b border-[#eef1f4] last:border-0 last:mb-0 last:pb-0"><div class="flex items-center justify-between mb-2.5"><div class="text-[11px] font-semibold tracking-[.1em] text-[#0a6cf5] uppercase">${title}</div>${addBtn||''}</div>${body}</div>`;
