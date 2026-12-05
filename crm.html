@@ -2593,8 +2593,8 @@
       <div class="flex gap-3 pb-4">
         <div class="flex flex-col items-center"><div class="w-2 h-2 rounded-full ${d} mt-1.5"></div><div class="w-px flex-1 bg-[#e6e9ee] mt-1"></div></div>
         <div class="flex-1 -mt-0.5 ${clin?'border-l-2 border-rose-500/40 pl-3 -ml-1':''}">
-          <div class="flex items-center gap-2 text-xs text-[#6b7280]"><span class="font-semibold text-[#3d4a45]">${it.author}</span>${clin?'<span class="badge" style="background:rgba(244,63,94,.15);color:#be123c">⚑ Clinical · provider</span>':(it.kind==='auto'?'<span class="badge b-active">auto</span>':'')}<span>·</span><span>${rel(it.ts)}</span></div>
-          <div class="text-sm ${clin?'text-[#9f1239]':'text-[#16201d]'} mt-1 leading-relaxed">${it.body}${it.kind==='appt'?` <button onclick="editAppt('${it.pid}','${it.apptId}')" class="text-[#0a6cf5] text-xs font-semibold ml-1 hover:underline">edit</button>`:''}</div>
+          <div class="flex items-center gap-2 text-xs text-[#6b7280]"><span class="font-semibold text-[#3d4a45]">${esc(it.author)}</span>${clin?'<span class="badge" style="background:rgba(244,63,94,.15);color:#be123c">⚑ Clinical · provider</span>':(it.kind==='auto'?'<span class="badge b-active">auto</span>':'')}<span>·</span><span>${rel(it.ts)}</span></div>
+          <div class="text-sm ${clin?'text-[#9f1239]':'text-[#16201d]'} mt-1 leading-relaxed">${esc(it.body)}${it.kind==='appt'?` <button onclick="editAppt('${it.pid}','${it.apptId}')" class="text-[#0a6cf5] text-xs font-semibold ml-1 hover:underline">edit</button>`:''}</div>
         </div>
       </div>`;}).join('');
   }
@@ -3895,8 +3895,8 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
       html+=`<div class="flex gap-3 pb-4">
         <div class="flex flex-col items-center"><div style="width:9px;height:9px;border-radius:9999px;background:${d};margin-top:5px"></div><div style="width:1px;flex:1;background:#e6e9ee;margin-top:4px"></div></div>
         <div class="flex-1 -mt-0.5 ${clin?'border-l-2 border-rose-500/40 pl-3 -ml-1':''}">
-          <div class="flex items-center gap-2 text-xs text-[#6b7280]"><span class="font-semibold text-[#3d4a45]">${it.author||'—'}</span>${clin?'<span class="badge" style="background:rgba(244,63,94,.15);color:#be123c">⚑ Clinical · provider</span>':(it.auto?'<span class="badge b-active">auto</span>':'')}<span>·</span><span>${rel(it.ts)}</span></div>
-          <div class="text-sm ${clin?'text-[#9f1239]':'text-[#16201d]'} mt-1 leading-relaxed">${it.body}${it.fam==='appt'?` <button onclick="editAppt('${it.pid}','${it.apptId}')" class="text-[#0a6cf5] text-xs font-semibold ml-1 hover:underline">edit</button>`:''}${(it.fam==='note'&&!it.auto&&it.ntype==='staff'&&it.noteId&&canFixNotes())?` <button onclick="voidNote('${it.pid}','${it.noteId}')" title="Entered in error: remove this note from the chart" class="text-[#be123c] text-xs font-semibold ml-1 hover:underline">remove</button>`:''}</div>
+          <div class="flex items-center gap-2 text-xs text-[#6b7280]"><span class="font-semibold text-[#3d4a45]">${esc(it.author||'—')}</span>${clin?'<span class="badge" style="background:rgba(244,63,94,.15);color:#be123c">⚑ Clinical · provider</span>':(it.auto?'<span class="badge b-active">auto</span>':'')}<span>·</span><span>${rel(it.ts)}</span></div>
+          <div class="text-sm ${clin?'text-[#9f1239]':'text-[#16201d]'} mt-1 leading-relaxed">${esc(it.body)}${it.fam==='appt'?` <button onclick="editAppt('${it.pid}','${it.apptId}')" class="text-[#0a6cf5] text-xs font-semibold ml-1 hover:underline">edit</button>`:''}${(it.fam==='note'&&!it.auto&&it.ntype==='staff'&&it.noteId&&canFixNotes())?` <button onclick="voidNote('${it.pid}','${it.noteId}')" title="Entered in error: remove this note from the chart" class="text-[#be123c] text-xs font-semibold ml-1 hover:underline">remove</button>`:''}</div>
         </div>
       </div>`;
     }
