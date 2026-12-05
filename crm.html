@@ -396,7 +396,7 @@
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-xs text-[#6b7280] font-semibold">Program</label><select id="apProgram" class="field mt-1"><option value="glp1">GLP-1 weight loss</option><option value="medicare_glp1">Medicare GLP-1 Bridge</option><option value="metabolic">Metabolic &amp; hormone</option><option value="coaching">Coaching &amp; nutrition</option><option value="unsure">Not sure yet</option></select></div>
-        <div><label class="text-xs text-[#6b7280] font-semibold">Status</label><select id="apStatus" class="field mt-1" onchange="document.getElementById('apRefRow').classList.toggle('hidden',this.value!=='referral')"><option value="lead">New Inquiry</option><option value="referral">Referral</option><option value="new_patient">New Patient</option><option value="active">Active</option></select></div>
+        <div><label class="text-xs text-[#6b7280] font-semibold">Status</label><select id="apStatus" class="field mt-1" onchange="document.getElementById('apRefRow').classList.toggle('hidden',this.value!=='referral_auth'&&!window.__apReferMode)"><option value="intake">Intake</option><option value="verification">Verification</option><option value="schedule">Schedule</option><option value="follow_up">Follow Up</option><option value="referral_auth">Referral/Auth</option><option value="provider_review">Provider Review</option><option value="collection">Collection</option><option value="active">Active</option></select></div>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-xs text-[#6b7280] font-semibold">Referred by (optional)</label><select id="apReferPractice" onchange="apReferProviderOpts()" class="field mt-1"><option value="">— none —</option></select></div>
@@ -2337,7 +2337,7 @@
       return `<div class="row border border-transparent rounded-xl px-3 py-2 mb-0.5 ${p.id===selId?'sel':''}" onclick="select('${p.id}')">
         <div class="flex items-center justify-between gap-2">
           <div class="font-semibold text-[13px] truncate">${esc(nm)} ${clin?'<span class="text-rose-600" title="Open clinical message">⚑</span>':''}${p.review&&p.review.length?'<span class="text-[#9a5a00]" title="Needs clinical review">⚠</span>':''}</div>
-          <div class="flex items-center gap-1 shrink-0">${arrived?`<span class="badge" style="background:#10b981;color:#fff" title="Checked in ${new Date(p.checked_in_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}">✓ Arrived</span>`:''}<span class="badge b-${p.status}">${STAT[p.status]||p.status}</span></div>
+          <div class="flex items-center gap-1 shrink-0">${arrived?`<span class="badge" style="background:#10b981;color:#fff" title="Checked in ${new Date(p.checked_in_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}">✓ Arrived</span>`:''}<span class="badge ${boardStatusBadgeCls(p)}">${esc(boardStatusLabel(p))}</span></div>
         </div>
         <div class="flex items-center justify-between mt-0.5 text-[11px] text-[#6b7280]">
           <span>DOB ${esc(dobUS(p.dob))||'—'} · <b class="font-mono text-[#0a6cf5]">#${patRef(p.id)}</b></span><span>${p.preferred_language==='Spanish'?'Spanish · ':''}${PROG[p.program]||'-'}</span>
@@ -2708,22 +2708,6 @@
     renderDetail();
     syncBodyDock();
   };
-  function detailHeader(p, age){
-    const unread = p.unread_msgs||0;
-    return `
-      <div class="flex items-start justify-between gap-4 mb-6">
-        <div>
-          <h2 id="patName" onclick="editName('${p.id}')" title="Click to edit name" class="font-display text-2xl font-semibold tracking-[-1px] cursor-text hover:bg-[#f4f6f8] rounded px-1 -ml-1 inline-block">${(`${p.first||''} ${p.last||''}`).trim()?`${p.first||''} ${p.last||''}`:'<span class="text-[#9aa0ab]">Add name</span>'}</h2>
-          <div class="text-sm text-[#6b7280] mt-1">${patRefChip(p.id)} ${PROG[p.program]||'-'} program · age ${age} · patient since ${fmtDate(p.created)}</div>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button onclick="openMessages('${p.id}')" title="Secure in-portal messages" class="relative px-3 py-2 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-sm font-semibold hover:bg-[#0a6cf5]/10">💬 Messages${unread?`<span class="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center text-[10px] font-bold bg-[#e11d48] text-white rounded-full h-4 min-w-[16px] px-1">${unread}</span>`:''}</button>
-          <select class="field w-auto" onchange="changeStatus('${p.id}',this.value)">
-            ${Object.entries(STAT).map(([k,v])=>`<option value="${k}" ${k===p.status?'selected':''}>${v}</option>`).join('')}
-          </select>
-        </div>
-      </div>`;
-  }
   // Secure messaging drawer (staff side). Reads/sends via the staff-gated /messages route.
   window.openMessages = async function(pid){
     const p = patients.find(x=>x.id===pid) || {};
@@ -2945,13 +2929,13 @@
       <select onchange="window.__scrubGroup=this.value;renderScrub()" class="field w-auto py-1 text-xs"><option value="patients" ${g==='patients'?'selected':''}>Patients (New Patient, Active)</option><option value="open" ${g==='open'?'selected':''}>All open, incl. New Inquiry + Referral</option></select></div>
       <div class="flex flex-wrap gap-1.5 mb-3">${chip('','Everything')}${SCRUB_ITEMS.map(([k,l])=>chip(k,l,cnt(k))).join('')}</div>
       <div class="text-xs text-[#9aa0ab] mb-1">${rows.length} chart${rows.length===1?'':'s'}</div>
-      <div>${rows.length?rows.map(({p,m})=>`<div class="py-2.5 border-b border-[#f1f3f7] flex items-start justify-between gap-3"><div class="min-w-0"><button onclick="document.getElementById('listOverlay')?.remove();openFromBoard('${p.id}')" class="font-semibold text-[#16201d] hover:underline text-left">${esc(((p.first||'')+' '+(p.last||'')).trim()||'Patient')}</button> <span class="text-[11px] text-[#9aa0ab]">${esc(STAT[p.status]||p.status)}${p.phone?' · '+esc(p.phone):''}</span>
+      <div>${rows.length?rows.map(({p,m})=>`<div class="py-2.5 border-b border-[#f1f3f7] flex items-start justify-between gap-3"><div class="min-w-0"><button onclick="document.getElementById('listOverlay')?.remove();openFromBoard('${p.id}')" class="font-semibold text-[#16201d] hover:underline text-left">${esc(((p.first||'')+' '+(p.last||'')).trim()||'Patient')}</button> <span class="text-[11px] text-[#9aa0ab]">${esc(boardStatusLabel(p))}${p.phone?' · '+esc(p.phone):''}</span>
         <div class="flex flex-wrap gap-1 mt-1">${m.map(k=>`<span class="text-[10px] font-semibold rounded-full px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200">${esc(LBL[k])}</span>`).join('')}</div></div>
         <span class="text-xs font-semibold shrink-0" style="color:#0a6cf5">${m.length} missing</span></div>`).join(''):'<div class="py-10 text-center text-[#9aa0ab] text-sm">Nothing missing here.</div>'}</div>`;
   };
   window.exportScrubCsv=function(){
     const LBL=Object.fromEntries(SCRUB_ITEMS); const cell=(v)=>{ let x=String(v==null?'':v); if(/^[=+\-@]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; };
-    const lines=[['Patient','Status','Phone','Email','Missing'].map(cell).join(',')].concat(scrubRows().map(({p,m})=>[((p.first||'')+' '+(p.last||'')).trim(),STAT[p.status]||p.status,p.phone||'',p.email||'',m.map(k=>LBL[k]).join('; ')].map(cell).join(',')));
+    const lines=[['Patient','Status','Phone','Email','Missing'].map(cell).join(',')].concat(scrubRows().map(({p,m})=>[((p.first||'')+' '+(p.last||'')).trim(),boardStatusLabel(p),p.phone||'',p.email||'',m.map(k=>LBL[k]).join('; ')].map(cell).join(',')));
     const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'})); a.download='charts-missing-info-'+new Date().toISOString().slice(0,10)+'.csv'; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },500);
   };
   // ---- Front desk "Today" (Netty 9/23: "Check in: cancel, change appointment, notify if patients late"). Today's
@@ -3329,7 +3313,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
             <div class="text-sm text-[#6b7280] mt-1">${patRefChip(p.id)} ${PROG[p.program]||'-'} program · age ${age} · patient since ${fmtDate(p.created)}</div>
           </div>
           <select class="field w-auto" title="Board status" onchange="changeBoardStatus('${p.id}',this.value)">
-            ${PIPE.filter(s=>!s.archive).map(s=>`<option value="${s.k}" ${s.k===stageOf(p)?'selected':''}>${s.label}</option>`).join('')}
+            ${boardStatusOptions(stageOf(p), true)}
           </select>
         </div>
 
@@ -3422,14 +3406,14 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
               <div class="crm-avatar">${initials||'?'}</div>
               <div class="min-w-0">
                 <span id="patName" onclick="editName('${p.id}')" title="Click to edit name" class="font-display text-xl font-semibold tracking-[-.5px] leading-tight cursor-text hover:bg-[#f4f6f8] rounded px-1 -ml-1 inline-block">${(`${p.first||''} ${p.last||''}`).trim()?`${p.first||''} ${p.last||''}`:'<span class="text-[#9aa0ab]">Add name</span>'}</span>
-                <div class="mt-1"><span class="badge b-${p.status}">${STAT[p.status]||p.status}</span> ${patRefChip(p.id)}</div>
+                <div class="mt-1"><span class="badge ${boardStatusBadgeCls(p)}">${esc(boardStatusLabel(p))}</span> ${patRefChip(p.id)}</div>
               </div>
             </div>
             <div class="text-xs text-[#6b7280] mb-4">${PROG[p.program]||'-'} program · age ${age} · since ${fmtDate(p.created)}</div>
             <div class="mb-4">
               <label for="crmBoardStatus" class="text-[11px] font-semibold text-[#6b7280]">Board status</label>
               <select id="crmBoardStatus" class="field mt-1" onchange="changeBoardStatus('${p.id}', this.value)">
-                ${PIPE.filter(s=>!s.archive).map(s=>`<option value="${s.k}" ${stageOf(p)===s.k?'selected':''}>${s.label}</option>`).join('')}
+                ${boardStatusOptions(stageOf(p), true)}
               </select>
               <div id="statusHist" data-pid="${p.id}" class="mt-2 text-xs text-[#6b7280]">Loading status history…</div>
             </div>
@@ -4140,6 +4124,20 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     p.touched_by = null; p.touched_at = null; p.new_inquiry = false;
   }
   function pipeLabel(k){ return (PIPE.find(s=>s.k===k)||{}).label || k || ''; }
+  // Netty 12/3: every staff status picker lists only the board queues, in board order, Archive last.
+  // The backend sends them as stage_labels with the board; PIPE is the fallback until it does.
+  let STAGE_LABELS = null;
+  function boardStageList(){
+    const api = Array.isArray(STAGE_LABELS) ? STAGE_LABELS.filter(x=>x && x.key && x.label) : [];
+    if (api.length) return api.map(x=>({key:String(x.key), label:String(x.label)}));
+    return PIPE.filter(x=>!x.archive).map(x=>({key:x.k, label:x.label})).concat([{key:'archive', label:'Archive'}]);
+  }
+  function boardStatusOptions(cur, withArchive){
+    return boardStageList().filter(x=>withArchive || x.key!=='archive').map(x=>`<option value="${esc(x.key)}" ${x.key===cur?'selected':''}>${esc(x.label)}</option>`).join('');
+  }
+  // Staff-facing status label = the board queue. The clinical status stays stored and used internally.
+  function boardStatusLabel(p){ return pipeLabel(stageOf(p)); }
+  function boardStatusBadgeCls(p){ return stageOf(p)==='active' ? 'b-active' : 'b-lead'; }
   let boardStatusFilter = 'all';
   function cardMatchesBoardFilter(p){
     if(boardStatusFilter==='all') return true;
@@ -4498,7 +4496,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
 
         <div class="flex items-center justify-between mb-2"><div class="text-xs font-semibold tracking-[.12em] text-[#0a6cf5] uppercase">Patients referred</div><span class="text-[11px] text-[#6b7280]">${j.referred.length} total</span></div>
         <div class="border border-[#e6e9ee] rounded-2xl mb-6">
-          ${j.referred.length? j.referred.slice(0,12).map(rp=>`<div class="flex items-center justify-between px-4 py-2.5 border-b border-[#f1f3f7] last:border-0"><span class="text-sm text-[#16201d]">${esc(((rp.first||'')+' '+(rp.last||'')).trim())}</span><span class="text-xs text-[#9aa0ab]">${STAT[rp.status]||rp.status||''} · ${rel(new Date(rp.at).toISOString())}</span></div>`).join('') : '<div class="px-4 py-4 text-sm text-[#9aa0ab] text-center">No referrals tagged yet. Set a patient’s &ldquo;Referred by&rdquo; to see them here.</div>'}
+          ${j.referred.length? j.referred.slice(0,12).map(rp=>`<div class="flex items-center justify-between px-4 py-2.5 border-b border-[#f1f3f7] last:border-0"><span class="text-sm text-[#16201d]">${esc(((rp.first||'')+' '+(rp.last||'')).trim())}</span><span class="text-xs text-[#9aa0ab]">${esc((()=>{ const bp=(patients||[]).find(x=>x.id===rp.id); return bp?boardStatusLabel(bp):'Archive'; })())} · ${rel(new Date(rp.at).toISOString())}</span></div>`).join('') : '<div class="px-4 py-4 text-sm text-[#9aa0ab] text-center">No referrals tagged yet. Set a patient’s &ldquo;Referred by&rdquo; to see them here.</div>'}
         </div>
 
         ${j.tasks.length?`<div class="text-xs font-semibold tracking-[.12em] text-[#0a6cf5] uppercase mb-2">Tasks</div>
@@ -4970,10 +4968,11 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
 
   // ---------------- actions ----------------
   // Persists to Convex (Ana 9/29: the change used to live only in the browser, so the next board load put it back).
-  // Board status from the CRM tab. Writes pipeline_stage through set_status. The clinical
-  // status dropdown (changeStatus) is separate and still posts the clinical key.
+  // Board status from the CRM and Provider tabs. Writes pipeline_stage through set_status. Picking
+  // Archive opens the existing archive prompt (reason), same as dropping a card on Archive.
   window.changeBoardStatus = async function(id, val){
     const p=patients.find(x=>x.id===id); if(!p) return;
+    if(val==='archive'){ renderDetail(); await archivePatient(id); return; }
     const old=stageOf(p); if(old===val) return;
     const nm=`${p.first||''} ${p.last||''}`.trim()||'this record';
     if(!confirm(`Change board status for ${nm}?\n\nFrom: ${pipeLabel(old)}\nTo: ${pipeLabel(val)}`)){ renderDetail(); return; }
@@ -5010,18 +5009,6 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
       console.warn('status_history',e);
       if(box.isConnected && box.dataset.pid===id) box.innerHTML='<div class="text-[11px] text-[#9aa0ab]">Status history is not available yet.</div>';
     }
-  }
-  async function changeStatus(id,val){ const p=patients.find(x=>x.id===id); if(!p) return; const old=p.status; if(old===val) return;
-    // Fred 10/30: the status dropdown used to save the moment it changed. Ask first, and put it back on cancel.
-    const nm=`${p.first||''} ${p.last||''}`.trim()||'this record';
-    if(!confirm(`Change status for ${nm}?\n\nFrom: ${STAT[old]||old}\nTo: ${STAT[val]||val}`)){ renderDetail(); return; }
-    p.status=val; kpis(); renderList(); renderDetail();
-    try{
-      const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'set_status',patient_id:id,status:val})});
-      const j=await r.json().catch(()=>({})); if(!r.ok||!j||j.ok===false) throw new Error((j&&j.error)||('HTTP '+r.status));
-      p.notes=p.notes||[]; p.notes.push({type:'system',author:'Front Desk',auto:true,ts:new Date().toISOString(),body:`Status changed: ${STAT[old]||old} → ${STAT[val]||val}.`});
-      renderDetail();
-    }catch(e){ console.warn('set_status',e); p.status=old; kpis(); renderList(); renderDetail(); alert('Status not saved: '+e.message); }
   }
   async function addNote(id){ const el=$('#noteInput'); const v=(el?el.value:'').trim(); if(!v)return; const p=patients.find(x=>x.id===id); if(!p)return;
     if(el) el.disabled=true;
@@ -5682,7 +5669,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     const when=(t)=>new Date(t).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
     return `
 STATUS ON FILE (answer questions about status, appointments and what is pending from this, and only this):
-- Status: ${STAT[p.status]||p.status}.
+- Status: ${boardStatusLabel(p)}.
 - Upcoming appointments: ${up.length?up.slice(0,5).map(x=>(x.a.type||'Appointment')+' on '+when(x.t)+(x.a.provider?' with '+x.a.provider:'')+(x.a.status==='confirmed'?' (confirmed)':'')).join('; '):'none scheduled'}.
 - Open tasks: ${tasks.length?tasks.slice(0,6).join('; '):'none'}.
 - Chart flags: ${flags.length?flags.join('; '):'none'}.
@@ -5699,7 +5686,7 @@ OTHER PATIENTS: if staff ask about a different patient, call the lookup_patient 
     if(hits.length>1) return { found:false, reason:'several patients match', matches:hits.slice(0,5).map(p=>((p.first||'')+' '+(p.last||'')).trim()) };
     const p=hits[0], now=Date.now();
     const up=(p.appts||[]).map(a=>({a,t:typeof a.when==='number'?a.when:Date.parse(a.when)})).filter(x=>x.t>now&&x.a.status!=='cancelled').sort((x,y)=>x.t-y.t);
-    return { found:true, name:((p.first||'')+' '+(p.last||'')).trim(), status:STAT[p.status]||p.status,
+    return { found:true, name:((p.first||'')+' '+(p.last||'')).trim(), status:boardStatusLabel(p),
       upcoming_appointments: up.slice(0,5).map(x=>({ type:x.a.type||'Appointment', when:new Date(x.t).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}), provider:x.a.provider||null, status:x.a.status })),
       pending: (typeof pendingItems==='function')?pendingItems(p,(window.__chartAlerts||{})[p.id]):[],
       insurance_on_file: !!p.has_coverage, self_pay: p.billing_intent==='self_pay', portal_login: !!p.has_login, unread_messages: p.unread_msgs||0 };
@@ -5915,6 +5902,7 @@ HARD RULES:
         if (j.ok && j.patients) {
           liveLoaded = true;
           patients = j.patients;
+          if (Array.isArray(j.stage_labels)) STAGE_LABELS = j.stage_labels;
           // Land NEUTRAL — never auto-open a random record. Keep the open patient if still
           // present; if they vanished (or none selected yet), fall back to the empty state.
           if (selId && !patients.find(p => p.id === selId)) selId = null;
@@ -5972,7 +5960,7 @@ HARD RULES:
     ['apFirst','apLast','apPhone','apDob','apEmail','apNote','apSex','apAddr1','apAddr2','apCity','apZip','apSsn'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
     { const st=document.getElementById('apState'); if(st){ if(st.options.length<US_STATES.length) st.innerHTML=US_STATES.map(s=>`<option value="${s}">${s}</option>`).join(''); st.value='NV'; } }
     document.getElementById('apProgram').value='glp1';
-    document.getElementById('apStatus').value='lead';
+    { const st=document.getElementById('apStatus'); st.innerHTML=boardStatusOptions('intake', false); st.value='intake'; window.__apReferMode=false; }
     document.getElementById('apRefRow')?.classList.add('hidden'); { const rf=document.getElementById('apRefFile'); if(rf) rf.value=''; const h=document.querySelector('#addModal h3'); if(h) h.textContent='Add patient'; }
     document.getElementById('apLogin').checked=false;
     const rp=document.getElementById('apReferPractice'); if(rp) rp.value='';
@@ -7307,7 +7295,8 @@ HARD RULES:
   // Inactive, or archive. Referral letters and intake packets wait under Documents to review. ----
   window.openReferPatient=function(){
     openAddPatient();
-    document.getElementById('apStatus').value='referral';
+    window.__apReferMode=true;
+    document.getElementById('apStatus').value='referral_auth';
     document.getElementById('apRefRow').classList.remove('hidden');
     const h=document.querySelector('#addModal h3'); if(h) h.textContent='Refer a patient';
   };
@@ -8070,7 +8059,9 @@ HARD RULES:
     if(missing.length){ err.textContent='Still needed: '+missing.join(', ')+'.'; err.classList.remove('hidden'); return; }
     const ssnD=v('apSsn').replace(/\D/g,''); if(ssnD&&ssnD.length!==9){ err.textContent='An SSN is 9 digits.'; err.classList.remove('hidden'); return; }
     err.classList.add('hidden'); btn.disabled=true; btn.textContent='Adding…';
-    const payload={ action:'add', first_name:first, last_name:last, email:v('apEmail'), phone:v('apPhone'), dob:v('apDob')||null, program:v('apProgram'), status:v('apStatus'), note:v('apNote'),
+    // Status = the board queue picked (status and stage carry the same key). Refer a patient keeps
+    // the clinical "referral" status in status, which the referral queue reads, and sends its queue in stage.
+    const payload={ action:'add', first_name:first, last_name:last, email:v('apEmail'), phone:v('apPhone'), dob:v('apDob')||null, program:v('apProgram'), status:(window.__apReferMode?'referral':v('apStatus')), stage:v('apStatus'), note:v('apNote'),
       sex:v('apSex'), address_line1:v('apAddr1'), address_line2:v('apAddr2')||undefined, address_city:v('apCity'), address_state:v('apState').toUpperCase(), address_zip:v('apZip'), ssn:ssnD||undefined,
       allow_shared_contact: window.__apAllowShared===true ? true : undefined };
     { const sh=document.getElementById('apShared'); if(sh){ sh.classList.add('hidden'); sh.innerHTML=''; } btn.classList.remove('hidden'); }
@@ -8128,7 +8119,7 @@ HARD RULES:
       }
       // Referral packet picked on "Refer a patient": filed on the new chart, then listed under Documents to review.
       { const rf=document.getElementById('apRefFile'); const rfile=rf&&rf.files&&rf.files[0];
-        if(j.id && rfile && v('apStatus')==='referral'){ try{ await uploadChartFile(j.id, rfile, (document.getElementById('apRefType')||{}).value||'referral'); window.__refDocs=null; }catch(e){ alert('Patient added, but the referral file did not upload: '+e.message); } } }
+        if(j.id && rfile && !document.getElementById('apRefRow').classList.contains('hidden')){ try{ await uploadChartFile(j.id, rfile, (document.getElementById('apRefType')||{}).value||'referral'); window.__refDocs=null; }catch(e){ alert('Patient added, but the referral file did not upload: '+e.message); } } }
       let loginMsg='';
       if(wantLogin && j.id){
         const lj=await provisionLogin(j.id);
