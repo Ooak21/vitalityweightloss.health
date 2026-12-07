@@ -74,9 +74,35 @@
   }
 
   // Bars: daily calories across week 1, with a dashed daily-target reference line.
+  // Day calories and protein are the four meals added up, including the snack.
+  // The printed day total is that sum. A day more than 8% off the calorie target,
+  // or more than 12 g off the protein target, is outside the approved range.
+  function portionOf(d) {
+    var slots = [d && d.breakfast, d && d.lunch, d && d.dinner, d && d.snack];
+    var kcal = 0, pro = 0, any = false;
+    for (var i = 0; i < slots.length; i++) {
+      var m = slots[i];
+      if (!m) continue;
+      var k = num(m.calories), p = num(m.protein_g);
+      if (k || p || m.name) any = true;
+      kcal += k; pro += p;
+    }
+    var snack = d && d.snack && (d.snack.name || num(d.snack.calories) > 0);
+    return { kcal: Math.round(kcal), pro: Math.round(pro), any: any, snack: !!snack };
+  }
+  function dayOff(sum, targetCal, targetPro) {
+    if (!sum.any) return false;
+    var calOff = targetCal > 0 && (sum.kcal < Math.round(targetCal * 0.92) || sum.kcal > Math.round(targetCal * 1.08));
+    var proOff = targetPro > 0 && Math.abs(sum.pro - targetPro) > 12;
+    return calOff || proOff || !sum.snack;
+  }
+
   function weeklyCalsChart(n) {
     var days = arr(n.week_one_meal_plan); if (days.length < 2) return "";
-    var vals = days.map(function (d) { return num(d.daily_total_calories); });
+    var vals = days.map(function (d, i) {
+      var sum = portionOf(d);
+      return sum.any ? sum.kcal : num(days[i].daily_total_calories);
+    });
     if (!vals.some(function (v) { return v > 0; })) return "";
     var dt = n.daily_targets || {}, target = num(dt.calories);
     var maxV = Math.max.apply(null, vals.concat([target])); if (maxV <= 0) return "";
@@ -245,15 +271,25 @@
       var txt = '<div class="text-[10px] uppercase tracking-wide text-[#0a6cf5] font-semibold">' + slot + '</div><div class="text-sm font-semibold text-[#16201d]">' + esc(m.name) + ' <span class="text-[#9aa0ab] font-normal">· ' + esc(m.calories) + " kcal · " + esc(m.protein_g) + 'g P</span></div><div class="text-xs text-[#6b7280]">' + esc(arr(m.ingredients).join(", ")) + (m.serving ? " · " + esc(m.serving) : "") + '</div>' + (m.prep ? '<div class="text-xs text-[#9aa0ab] italic">' + esc(m.prep) + "</div>" : "");
       var img = m.image ? '<img src="' + esc(m.image) + '" alt="" loading="lazy" class="hb-mealimg w-14 h-14 rounded-lg object-cover shrink-0 border border-[#eee]">' : "";
       return '<div class="border-l-2 border-[#d6e6ff] pl-3 py-1' + (m.image ? " flex gap-2.5 items-start" : "") + '">' + img + (m.image ? '<div class="min-w-0">' + txt + "</div>" : txt) + "</div>"; };
+    var targetCal = num(dt.calories), targetPro = num(dt.protein_g);
+    var offDays = [];
     var days = arr(n.week_one_meal_plan).map(function (d, i) {
-      return '<details ' + (i === 0 ? "open" : "") + ' class="hb-mealday rounded-xl border border-[#eef0f4] bg-[#fbfcfe]"><summary class="flex items-center justify-between p-3 cursor-pointer"><span class="font-semibold text-sm text-[#16201d]">' + esc(d.day) + '</span><span class="text-xs text-[#6b7280]">' + esc(d.daily_total_calories) + " kcal · " + esc(d.daily_total_protein_g) + 'g protein</span></summary><div class="px-3 pb-3 space-y-2">' + meal("Breakfast", d.breakfast) + meal("Lunch", d.lunch) + meal("Dinner", d.dinner) + meal("Snack", d.snack) + "</div></details>";
+      var sum = portionOf(d);
+      var showK = sum.any ? sum.kcal : num(d.daily_total_calories);
+      var showP = sum.any ? sum.pro : num(d.daily_total_protein_g);
+      var off = dayOff(sum, targetCal, targetPro);
+      if (off) offDays.push(d.day || ("Day " + (i + 1)));
+      var tone = off ? "text-amber-800 font-semibold" : "text-[#6b7280]";
+      var note = off ? '<div class="text-xs text-amber-800 px-3 pb-2">Outside the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein. This total is the meals added together, snack included.</div>" : "";
+      return '<details ' + (i === 0 ? "open" : "") + ' class="hb-mealday rounded-xl border border-[#eef0f4] bg-[#fbfcfe]"><summary class="flex items-center justify-between p-3 cursor-pointer"><span class="font-semibold text-sm text-[#16201d]">' + esc(d.day) + '</span><span class="text-xs ' + tone + '">' + esc(showK) + " kcal · " + esc(showP) + 'g protein</span></summary><div class="px-3 pb-3 space-y-2">' + meal("Breakfast", d.breakfast) + meal("Lunch", d.lunch) + meal("Dinner", d.dinner) + meal("Snack", d.snack) + note + "</div></details>";
     }).join("");
+    var hold = offDays.length ? '<div class="rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">These days do not match the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein: " + offDays.map(esc).join(", ") + ". The day totals are the meals added together. Do not hand this plan out until those days are inside the target.</div>" : "";
     var roadmap = arr(n.monthly_roadmap).map(function (m) { return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3"><div class="flex items-center justify-between"><div class="font-semibold text-sm text-[#16201d]">Month ' + esc(m.month) + " · " + esc(m.focus) + '</div><span class="text-xs text-[#0a6cf5] font-medium">' + esc(m.calorie_adjustment) + "</span></div>" + (arr(m.key_swaps).length ? '<ul class="text-xs text-[#6b7280] mt-1 space-y-0.5">' + bullets(m.key_swaps) + "</ul>" : "") + "</div>"; }).join("");
     return card(head("Nutrition program", "Your eating plan", "apple") +
       nutritionViz(n, dt) +
       '<div class="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-4">' + tgt("Calories", dt.calories) + tgt("Protein", dt.protein_g, "g") + tgt("Carbs", dt.carbs_g, "g") + tgt("Fat", dt.fat_g, "g") + tgt("Fiber", dt.fiber_g, "g") + tgt("Water", dt.water_oz, "oz") + "</div>" +
       (arr(n.condition_tags).length ? '<div class="text-xs text-[#6b7280] mb-4"><span class="font-semibold">Condition tags:</span> ' + arr(n.condition_tags).map(esc).join(" · ") + "</div>" : "") +
-      sub("Week 1 meal plan") + '<div class="space-y-2">' + days + "</div>" +
+      sub("Week 1 meal plan") + hold + '<div class="space-y-2">' + days + "</div>" +
       (roadmap ? sub("Long-term roadmap") + '<div class="space-y-2">' + roadmap + "</div>" : "") +
       (arr(n.substitution_guide).length ? sub("Substitution guide") + '<ul class="text-sm text-[#4b5563] space-y-1.5">' + bullets(n.substitution_guide) + "</ul>" : ""));
   }
