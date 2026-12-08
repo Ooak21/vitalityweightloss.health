@@ -8,6 +8,156 @@
   function noDash(s) { return s.replace(/\s*—\s*/g, ", ").replace(/\s*&mdash;\s*/g, ", ").replace(/–/g, "-").replace(/&ndash;/g, "-"); }
   function arr(a) { return Array.isArray(a) ? a : []; }
   function bullets(a) { return arr(a).map(function (x) { return '<li class="flex gap-2"><span class="text-[#0a6cf5] mt-[2px]">›</span><span>' + esc(x) + "</span></li>"; }).join(""); }
+
+  // Some active plans store workout (and occasionally projections) as a JSON string.
+  // Parse once, only when the text is a JSON object or array. Never eval.
+  var JSON_PARSE_MAX = 1500000;
+  function parseJsonValue(v) {
+    if (typeof v !== "string") return null;
+    var s = v.trim();
+    if (!s || s.length > JSON_PARSE_MAX) return null;
+    var c = s.charAt(0);
+    if (c !== "{" && c !== "[") return null;
+    try { return JSON.parse(s); } catch (e) { return null; }
+  }
+  function plainObject(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+  function workoutOf(hb) {
+    var w = hb && hb.workout;
+    if (plainObject(w)) return w;
+    var parsed = parseJsonValue(w);
+    if (!plainObject(parsed)) return null;
+    if (!Array.isArray(parsed.phases) && typeof parsed.program_type !== "string") return null;
+    return parsed;
+  }
+  function phasesOf(w) {
+    if (!plainObject(w)) return [];
+    var raw = Array.isArray(w.phases) ? w.phases : parseJsonValue(w.phases);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(plainObject);
+  }
+  function projectionList(hb) {
+    var ps = hb && hb.timeline_projections;
+    if (!Array.isArray(ps)) ps = parseJsonValue(ps);
+    if (!Array.isArray(ps)) return [];
+    return ps.filter(plainObject);
+  }
+  function normalizeHandbook(hb) {
+    var src = plainObject(hb) ? hb : {};
+    var out = {};
+    for (var k in src) if (Object.prototype.hasOwnProperty.call(src, k)) out[k] = src[k];
+    var w = workoutOf(src);
+    if (w) out.workout = w;
+    if (typeof src.timeline_projections === "string") {
+      var ps = projectionList(src);
+      if (ps.length) out.timeline_projections = ps;
+    }
+    return out;
+  }
+  function normLine(s) { return String(s == null ? "" : s).toLowerCase().replace(/\s+/g, " ").trim(); }
+  function ingredientLines(m) {
+    var ing = m && m.ingredients;
+    if (Array.isArray(ing)) return ing.map(normLine).filter(Boolean);
+    if (ing == null || ing === "") return [];
+    return String(ing).split(/[;\n]/).map(normLine).filter(Boolean);
+  }
+  // priceHandbookNutrition rewrites ingredients, then copies that list into meal.serving.
+  // Printing both shows every ingredient twice. A real serving ("1 bowl") still prints.
+  function servingDuplicatesIngredients(m) {
+    var serving = m && m.serving;
+    if (serving == null || String(serving).trim() === "") return false;
+    var lines = ingredientLines(m);
+    if (!lines.length) return false;
+    var sv = normLine(serving);
+    if (sv === normLine(lines.join(", ")) || sv === normLine(lines.join("; "))) return true;
+    var parts = String(serving).split(/;/).map(normLine).filter(Boolean);
+    if (parts.length === 1 && lines.length > 1) parts = String(serving).split(/[,;]/).map(normLine).filter(Boolean);
+    if (parts.length !== lines.length) return false;
+    var used = {};
+    for (var i = 0; i < parts.length; i++) {
+      var found = false;
+      for (var j = 0; j < lines.length; j++) {
+        if (!used[j] && lines[j] === parts[i]) { used[j] = true; found = true; break; }
+      }
+      if (!found) return false;
+    }
+    return true;
+  }
+  function ingredientText(m) {
+    var ing = m && m.ingredients;
+    if (Array.isArray(ing)) return ing.join(", ");
+    return ing == null ? "" : String(ing);
+  }
+  function isPatient(opts) { return !!(opts && opts.audience === "patient"); }
+  function isVbisHandbook(hb) {
+    if (!plainObject(hb)) return false;
+    var n = hb.nutrition;
+    if (plainObject(n) && (n.daily_targets || n.week_one_meal_plan || n.portion_flags || n.unpriced_foods || n.allergen_hits)) return true;
+    if (hb.timeline_projections != null && hb.timeline_projections !== "") return true;
+    if (typeof hb.executive_summary === "string" && hb.executive_summary.trim()) return true;
+    if (arr(hb.interpretations).length || plainObject(hb.ai_analysis) || plainObject(hb.why_we_chose_this_plan)) return true;
+    if (workoutOf(hb) || arr(hb.habits).length) return true;
+    return false;
+  }
+  // Same hold rules as convex handbookIsHeld: unpriced foods, allergen hits, or a day
+  // outside the approved calorie (8%) and protein (12 g) band, including a missing snack.
+  function handbookIsHeld(hb, opts) {
+    opts = opts || {};
+    if (opts.held === true || opts.portion_hold === true || opts.status === "held") return true;
+    if (!plainObject(hb)) return false;
+    if (hb.held === true || hb.portion_hold === true || hb.release_status === "held" || hb.status === "held") return true;
+    var n = hb.nutrition;
+    if (!plainObject(n)) return false;
+    if (arr(n.unpriced_foods).length > 0) return true;
+    if (arr(n.allergen_hits).length > 0) return true;
+    var dt = n.daily_targets || {};
+    var calories = num(dt.calories), protein = num(dt.protein_g);
+    var days = arr(n.week_one_meal_plan);
+    if (!(calories > 0) || !(protein > 0)) return arr(n.portion_flags).length > 0;
+    for (var i = 0; i < days.length; i++) {
+      if (dayOff(portionOf(days[i]), calories, protein)) return true;
+    }
+    return false;
+  }
+  function planReview(hb, opts) {
+    opts = opts || {};
+    hb = normalizeHandbook(hb);
+    var status = opts.status || (typeof hb.status === "string" ? hb.status : "") || "";
+    var held = handbookIsHeld(hb, opts);
+    var live = status === "generating" || status === "partial";
+    var applies = isVbisHandbook(hb) || live || held;
+    var missing = [];
+    if (!projectionList(hb).length) missing.push("Progress projections");
+    var n = hb.nutrition;
+    if (!plainObject(n) || !arr(n.week_one_meal_plan).length) missing.push("Week 1 meal plan");
+    var w = workoutOf(hb);
+    if (!w || !phasesOf(w).length) missing.push("Workout program");
+    var ready = applies ? (!held && !live && missing.length === 0) : !held;
+    return { applies: applies, ready: !!ready, held: !!held, missing: applies ? missing : [], status: status, live: live };
+  }
+  var PATIENT_PENDING = "Your Personal Transformation Plan is not ready yet. Your care team is still finishing it, and it will show here when it is ready to follow.";
+  function missingRequired(eyebrow, title, ic) {
+    return card(head(eyebrow, title, ic) +
+      '<div class="hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>');
+  }
+  function patientPendingHtml() {
+    return '<div class="hb-root hb-patient-pending space-y-5">' + card(
+      head("Personal Transformation Plan", "Not ready yet", "sparkle") +
+      '<p class="text-sm text-[#4b5563] leading-relaxed">' + esc(PATIENT_PENDING) + "</p>"
+    ) + "</div>";
+  }
+  function withReview(hb, opts) {
+    opts = opts || {};
+    var review = planReview(hb, opts);
+    opts.showMissing = !isPatient(opts) && review.applies;
+    opts._review = review;
+    return opts;
+  }
+  function rootShell(opts) {
+    var review = (opts && opts._review) || { applies: false, ready: true };
+    var notReady = !!(review.applies && !review.ready);
+    var block = notReady ? '<div class="hb-print-block rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">This plan is not ready to print.</div>' : "";
+    return { className: "hb-root space-y-5" + (notReady ? " hb-not-ready" : ""), block: block };
+  }
   function para(s) { return esc(s).replace(/\n+/g, "</p><p class=\"mt-2\">"); }
 
   // ── Line icons (Lucide-style, brand blue) — NOT emojis ──
@@ -263,12 +413,15 @@
     var rows = Object.keys(w).map(function (k) { return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3"><div class="text-[11px] uppercase tracking-wide text-[#0a6cf5] font-semibold">' + esc(k.replace(/_/g, " ")) + '</div><p class="text-sm text-[#4b5563] mt-1">' + esc(w[k]) + "</p></div>"; }).join("");
     return card(head("", "Why we chose this plan", "target") + '<div class="grid md:grid-cols-2 gap-3">' + rows + "</div>");
   }
-  function nutrition(hb) {
-    var n = hb.nutrition; if (!n) return "";
+  function nutrition(hb, opts) {
+    opts = opts || {};
+    var n = hb.nutrition;
+    if (!plainObject(n)) return (opts.showMissing && !isPatient(opts)) ? missingRequired("Nutrition program", "Your eating plan", "apple") : "";
     var dt = n.daily_targets || {};
     var tgt = function (l, v, u) { return v == null ? "" : '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3 text-center"><div class="font-display text-xl font-semibold text-[#16201d]">' + esc(v) + (u || "") + '</div><div class="text-[10px] uppercase tracking-wide text-[#9aa0ab] font-semibold">' + l + "</div></div>"; };
     var meal = function (slot, m) { if (!m) return "";
-      var txt = '<div class="text-[10px] uppercase tracking-wide text-[#0a6cf5] font-semibold">' + slot + '</div><div class="text-sm font-semibold text-[#16201d]">' + esc(m.name) + ' <span class="text-[#9aa0ab] font-normal">· ' + esc(m.calories) + " kcal · " + esc(m.protein_g) + 'g P</span></div><div class="text-xs text-[#6b7280]">' + esc(arr(m.ingredients).join(", ")) + (m.serving ? " · " + esc(m.serving) : "") + '</div>' + (m.prep ? '<div class="text-xs text-[#9aa0ab] italic">' + esc(m.prep) + "</div>" : "");
+      var serv = (m.serving && !servingDuplicatesIngredients(m)) ? " · " + esc(m.serving) : "";
+      var txt = '<div class="text-[10px] uppercase tracking-wide text-[#0a6cf5] font-semibold">' + slot + '</div><div class="text-sm font-semibold text-[#16201d]">' + esc(m.name) + ' <span class="text-[#9aa0ab] font-normal">· ' + esc(m.calories) + " kcal · " + esc(m.protein_g) + 'g P</span></div><div class="text-xs text-[#6b7280]">' + esc(ingredientText(m)) + serv + '</div>' + (m.prep ? '<div class="text-xs text-[#9aa0ab] italic">' + esc(m.prep) + "</div>" : "");
       var img = m.image ? '<img src="' + esc(m.image) + '" alt="" loading="lazy" class="hb-mealimg w-14 h-14 rounded-lg object-cover shrink-0 border border-[#eee]">' : "";
       return '<div class="border-l-2 border-[#d6e6ff] pl-3 py-1' + (m.image ? " flex gap-2.5 items-start" : "") + '">' + img + (m.image ? '<div class="min-w-0">' + txt + "</div>" : txt) + "</div>"; };
     var targetCal = num(dt.calories), targetPro = num(dt.protein_g);
@@ -280,38 +433,46 @@
       var off = dayOff(sum, targetCal, targetPro);
       if (off) offDays.push(d.day || ("Day " + (i + 1)));
       var tone = off ? "text-amber-800 font-semibold" : "text-[#6b7280]";
-      var note = off ? '<div class="text-xs text-amber-800 px-3 pb-2">Outside the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein. This total is the meals added together, snack included.</div>" : "";
+      var note = (off && !isPatient(opts)) ? '<div class="text-xs text-amber-800 px-3 pb-2">Outside the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein. This total is the meals added together, snack included.</div>" : "";
       return '<details ' + (i === 0 ? "open" : "") + ' class="hb-mealday rounded-xl border border-[#eef0f4] bg-[#fbfcfe]"><summary class="flex items-center justify-between p-3 cursor-pointer"><span class="font-semibold text-sm text-[#16201d]">' + esc(d.day) + '</span><span class="text-xs ' + tone + '">' + esc(showK) + " kcal · " + esc(showP) + 'g protein</span></summary><div class="px-3 pb-3 space-y-2">' + meal("Breakfast", d.breakfast) + meal("Lunch", d.lunch) + meal("Dinner", d.dinner) + meal("Snack", d.snack) + note + "</div></details>";
     }).join("");
-    var hold = offDays.length ? '<div class="rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">These days do not match the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein: " + offDays.map(esc).join(", ") + ". The day totals are the meals added together. Do not hand this plan out until those days are inside the target.</div>" : "";
+    var staff = !isPatient(opts);
+    var hold = (staff && offDays.length) ? '<div class="hb-staff-hold rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">These days do not match the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein: " + offDays.map(esc).join(", ") + ". The day totals are the meals added together. Do not hand this plan out until those days are inside the target.</div>" : "";
+    if (!hold && staff && handbookIsHeld(hb, opts)) hold = '<div class="hb-staff-hold rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">This plan is held. Do not hand this plan out until it is regenerated.</div>';
+    var weekMissing = (staff && opts.showMissing && !arr(n.week_one_meal_plan).length) ? '<div class="hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>' : "";
     var roadmap = arr(n.monthly_roadmap).map(function (m) { return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3"><div class="flex items-center justify-between"><div class="font-semibold text-sm text-[#16201d]">Month ' + esc(m.month) + " · " + esc(m.focus) + '</div><span class="text-xs text-[#0a6cf5] font-medium">' + esc(m.calorie_adjustment) + "</span></div>" + (arr(m.key_swaps).length ? '<ul class="text-xs text-[#6b7280] mt-1 space-y-0.5">' + bullets(m.key_swaps) + "</ul>" : "") + "</div>"; }).join("");
     return card(head("Nutrition program", "Your eating plan", "apple") +
       nutritionViz(n, dt) +
       '<div class="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-4">' + tgt("Calories", dt.calories) + tgt("Protein", dt.protein_g, "g") + tgt("Carbs", dt.carbs_g, "g") + tgt("Fat", dt.fat_g, "g") + tgt("Fiber", dt.fiber_g, "g") + tgt("Water", dt.water_oz, "oz") + "</div>" +
       (arr(n.condition_tags).length ? '<div class="text-xs text-[#6b7280] mb-4"><span class="font-semibold">Condition tags:</span> ' + arr(n.condition_tags).map(esc).join(" · ") + "</div>" : "") +
-      sub("Week 1 meal plan") + hold + '<div class="space-y-2">' + days + "</div>" +
+      sub("Week 1 meal plan") + hold + weekMissing + '<div class="space-y-2">' + days + "</div>" +
       (roadmap ? sub("Long-term roadmap") + '<div class="space-y-2">' + roadmap + "</div>" : "") +
       (arr(n.substitution_guide).length ? sub("Substitution guide") + '<ul class="text-sm text-[#4b5563] space-y-1.5">' + bullets(n.substitution_guide) + "</ul>" : ""));
   }
-  function workout(hb) {
-    var w = hb.workout; if (!w) return "";
-    var phases = arr(w.phases).map(function (p, i) {
+  function workout(hb, opts) {
+    opts = opts || {};
+    var w = workoutOf(hb);
+    var phases = phasesOf(w);
+    if (!w || !phases.length) return (opts.showMissing && !isPatient(opts)) ? missingRequired("Workout program", (w && w.program_type) || "Your movement plan", "dumbbell") : "";
+    var phaseHtml = phases.map(function (p, i) {
       var sd = p.sample_day || {};
-      var ex = arr(sd.exercises).map(function (e) {
+      var ex = arr(sd.exercises).filter(plainObject).map(function (e) {
         var txt = '<div class="text-sm font-semibold text-[#16201d]">' + esc(e.name) + ' <span class="text-[#9aa0ab] font-normal">· ' + esc(e.sets) + " × " + esc(e.reps) + (e.rest_sec ? " · rest " + esc(e.rest_sec) + "s" : "") + '</span></div>' + (e.instructions ? '<div class="text-xs text-[#6b7280]">' + esc(e.instructions) + "</div>" : "") + '<div class="text-[11px] text-[#9aa0ab]">' + (e.easier ? "<b>Easier:</b> " + esc(e.easier) + " · " : "") + (e.harder ? "<b>Harder:</b> " + esc(e.harder) : "") + "</div>" + (e.safety ? '<div class="text-[11px] text-[#9aa0ab]"><b>Safety:</b> ' + esc(e.safety) + "</div>" : "");
         var img = e.image ? '<img src="' + esc(e.image) + '" alt="" loading="lazy" class="hb-eximg w-14 h-14 rounded-lg object-cover shrink-0 border border-[#eee] bg-white">' : "";
         return '<div class="border-l-2 border-[#d6e6ff] pl-3 py-1' + (e.image ? " flex gap-2.5 items-start" : "") + '">' + img + (e.image ? '<div class="min-w-0">' + txt + "</div>" : txt) + "</div>"; }).join("");
       return '<details ' + (i === 0 ? "open" : "") + ' class="rounded-xl border border-[#eef0f4] bg-[#fbfcfe]"><summary class="flex items-center justify-between p-3 cursor-pointer"><span class="font-semibold text-sm text-[#16201d]">' + esc(p.phase) + ' <span class="text-[#9aa0ab] font-normal">· weeks ' + esc(p.weeks) + '</span></span><span class="text-xs text-[#6b7280]">' + (sd.estimated_calorie_burn ? "~" + esc(sd.estimated_calorie_burn) + " kcal · " : "") + esc(sd.difficulty || "") + '</span></summary><div class="px-3 pb-3"><div class="text-xs text-[#6b7280] mb-1"><b>Focus:</b> ' + esc(p.focus) + '</div><div class="text-xs text-[#6b7280] mb-2"><b>Structure:</b> ' + esc(p.weekly_structure) + "</div>" + (sd.title ? '<div class="text-[11px] uppercase tracking-wide text-[#0a6cf5] font-semibold mb-1">Sample day: ' + esc(sd.title) + "</div>" : "") + '<div class="space-y-1.5">' + ex + "</div>" + (sd.coaching_notes ? '<div class="text-xs text-[#9aa0ab] italic mt-2">' + esc(sd.coaching_notes) + "</div>" : "") + "</div></details>";
     }).join("");
-    return card(head("Workout program", w.program_type || "Your movement plan", "dumbbell") + '<div class="space-y-2">' + phases + "</div>");
+    return card(head("Workout program", w.program_type || "Your movement plan", "dumbbell") + '<div class="space-y-2">' + phaseHtml + "</div>");
   }
   function habits(hb) {
     var hs = arr(hb.habits); if (!hs.length) return "";
     var rows = hs.map(function (h) { return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3"><div class="font-semibold text-sm text-[#16201d]">Week ' + esc(h.week) + " · " + esc(h.habit) + '</div><div class="text-xs text-[#6b7280] mt-1">' + esc(h.why_it_matters) + '</div>' + (h.expected_benefit ? '<div class="text-xs text-[#0a7a3d] mt-0.5">' + esc(h.expected_benefit) + "</div>" : "") + (h.success_strategy ? '<div class="text-xs text-[#9aa0ab] mt-0.5"><b>How:</b> ' + esc(h.success_strategy) + "</div>" : "") + "</div>"; }).join("");
     return card(head("", "Weekly habit progression", "calendar") + '<div class="grid md:grid-cols-2 gap-3">' + rows + "</div>");
   }
-  function projections(hb) {
-    var ps = arr(hb.timeline_projections); if (!ps.length) return "";
+  function projections(hb, opts) {
+    opts = opts || {};
+    var ps = projectionList(hb);
+    if (!ps.length) return (opts.showMissing && !isPatient(opts)) ? missingRequired("", "Progress projections", "trending") : "";
     var rows = ps.map(function (p) {
       return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-4 flex gap-4 items-center">' +
         '<div class="shrink-0 text-center" style="width:92px">' +
@@ -387,13 +548,14 @@
 
   // Compact on-screen header (hidden on print — the full cover page takes over).
   function screenHeader(hb, p) {
-    return '<section class="hb-screen-cover hb-card rounded-2xl border border-[#e6e9ee] bg-white p-6 shadow-[0_1px_2px_rgba(16,32,29,.04)]"><div class="flex items-center justify-between flex-wrap gap-3"><div><p class="text-[11px] uppercase tracking-[0.2em] text-[#0a6cf5] font-semibold">Personal Transformation Plan</p><h1 class="font-display text-2xl font-semibold text-[#16201d] mt-1">' + esc(((p.first || "") + " " + (p.last || "")).trim()) + '</h1></div><div class="text-right text-xs text-[#6b7280]"><div><span class="uppercase tracking-wide text-[#9aa0ab]">Program</span><br><span class="font-medium text-[#16201d]">' + esc((hb.workout && hb.workout.program_type) || "Personalized") + '</span></div><div class="mt-1.5"><span class="uppercase tracking-wide text-[#9aa0ab]">Provider</span><br><span class="font-medium text-[#16201d]">Vitality Academies</span></div></div></div></section>';
+    var programType = (workoutOf(hb) && workoutOf(hb).program_type) || "Personalized";
+    return '<section class="hb-screen-cover hb-card rounded-2xl border border-[#e6e9ee] bg-white p-6 shadow-[0_1px_2px_rgba(16,32,29,.04)]"><div class="flex items-center justify-between flex-wrap gap-3"><div><p class="text-[11px] uppercase tracking-[0.2em] text-[#0a6cf5] font-semibold">Personal Transformation Plan</p><h1 class="font-display text-2xl font-semibold text-[#16201d] mt-1">' + esc(((p.first || "") + " " + (p.last || "")).trim()) + '</h1></div><div class="text-right text-xs text-[#6b7280]"><div><span class="uppercase tracking-wide text-[#9aa0ab]">Program</span><br><span class="font-medium text-[#16201d]">' + esc(programType) + '</span></div><div class="mt-1.5"><span class="uppercase tracking-wide text-[#9aa0ab]">Provider</span><br><span class="font-medium text-[#16201d]">Vitality Academies</span></div></div></div></section>';
   }
 
   // Full-page PRINT cover (hidden on screen, full page on print).
   function printCover(hb, p, opts) {
     var name = ((p.first || "") + " " + (p.last || "")).trim() || "Your Vitality Plan";
-    var programType = (hb.workout && hb.workout.program_type) || p.program_type || "Personalized program";
+    var programType = (workoutOf(hb) && workoutOf(hb).program_type) || p.program_type || "Personalized program";
     var days = hb.program_length_days || (opts && opts.program_length_days) || 90;
     var issued;
     try { issued = new Date(opts && opts.generated_at ? opts.generated_at : Date.now()).toLocaleDateString("en-US", { year: "numeric", month: "numeric", day: "numeric" }); } catch (e) { issued = ""; }
@@ -417,7 +579,10 @@
   var PRINT_CSS =
     '<style id="hb-print-css">' +
     '.hb-cover{display:none}' +
+    '.hb-print-block{display:none}' +
     '@media print{' +
+    '.hb-not-ready .hb-card,.hb-not-ready .hb-cover,.hb-not-ready .hb-screen-cover,.hb-not-ready .hb-status-banner{display:none!important}' +
+    '.hb-not-ready .hb-print-block{display:block!important}' +
     '@page{margin:0.65in}' +                          /* per-page top/bottom breathing room on every page */
     'body{-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:0!important;max-width:none!important}' +
     '.hb-screen-cover,.hb-status-banner{display:none!important}' +
@@ -457,18 +622,27 @@
     "</style>";
 
   window.renderVbisHandbook = function (hb, opts) {
-    opts = opts || {}; hb = hb || {}; var p = opts.patient || {};
-    return PRINT_CSS + noDash('<div class="hb-root space-y-5">' + [
+    opts = opts || {};
+    hb = normalizeHandbook(hb);
+    opts = withReview(hb, opts);
+    if (isPatient(opts) && !opts._review.ready) return noDash(patientPendingHtml());
+    var shell = rootShell(opts);
+    var p = opts.patient || {};
+    return PRINT_CSS + noDash('<div class="' + shell.className + '">' + shell.block + [
       printCover(hb, p, opts), screenHeader(hb, p),
       execSummary(hb), interpretations(hb), aiAnalysis(hb), whyPlan(hb),
-      nutrition(hb), workout(hb), habits(hb), projections(hb), nextScan(hb),
+      nutrition(hb, opts), workout(hb, opts), habits(hb), projections(hb, opts), nextScan(hb),
       staticCounseling(), staticFacility(), references(), staticNotes(),
     ].filter(Boolean).join("") + "</div>");
   };
 
   // Progressive renderer — placeholders for sections not yet ready while status is generating/partial.
   window.renderVbisHandbookProgressive = function (hb, opts) {
-    opts = opts || {}; hb = hb || {};
+    opts = opts || {};
+    hb = normalizeHandbook(hb);
+    opts = withReview(hb, opts);
+    if (isPatient(opts) && !opts._review.ready) return noDash(patientPendingHtml());
+    var shell = rootShell(opts);
     var ready = opts.sections_ready || [];
     var status = opts.status;
     var isLive = status === "generating" || status === "partial";
@@ -480,7 +654,7 @@
     };
     var p = opts.patient || {};
     var parts = [
-      PRINT_CSS,
+      shell.block,
       printCover(hb, p, opts),
       statusBanner(status),
       screenHeader(hb, p),
@@ -488,12 +662,16 @@
       slot("interpretations", "InBody metric interpretations", interpretations),
       has("overview") ? aiAnalysis(hb) : (isLive ? "" : aiAnalysis(hb)),
       has("overview") ? whyPlan(hb) : (isLive ? "" : whyPlan(hb)),
-      slot("nutrition", "Nutrition program (7-day meal plan)", nutrition),
+      slot("nutrition", "Nutrition program (7-day meal plan)", function (h) { return nutrition(h, opts); }),
       slot("program", "Workout program, habits & projections", function (h) {
-        return [workout(h), habits(h), projections(h), nextScan(h)].filter(Boolean).join("");
+        return [workout(h, opts), habits(h), projections(h, opts), nextScan(h)].filter(Boolean).join("");
       }),
     ];
     if (status === "complete") parts.push(staticCounseling(), staticFacility(), references(), staticNotes());
-    return noDash('<div class="hb-root space-y-5">' + parts.filter(Boolean).join("") + "</div>");
+    return PRINT_CSS + noDash('<div class="' + shell.className + '">' + parts.filter(Boolean).join("") + "</div>");
   };
+
+  window.vbisNormalizeHandbook = normalizeHandbook;
+  window.vbisPlanReview = function (hb, opts) { return planReview(hb, opts); };
+  window.vbisPatientPendingMessage = PATIENT_PENDING;
 })();

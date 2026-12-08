@@ -58,7 +58,7 @@
   .quiz-opt:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
 </style>
 <script src="/ga.js" defer></script>
-<script src="/handbook-render.js?v=20261206a"></script>
+<script src="/handbook-render.js?v=20261208a"></script>
 </head>
 <body class="min-h-screen">
 
@@ -509,9 +509,24 @@ function viewMessages(){
   document.getElementById('mIn').onkeydown=(e)=>{ if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){ e.preventDefault(); send(); } };
 }
 
+function thrivePlanBlocked(){
+  const h=hb();
+  if(!h||!window.vbisPlanReview) return false;
+  const rev=window.vbisPlanReview(h,{audience:'patient'});
+  return !!(rev.applies&&!rev.ready);
+}
+function thrivePending(){
+  const msg=window.vbisPatientPendingMessage||'Your Personal Transformation Plan is not ready yet. Your care team is still finishing it, and it will show here when it is ready to follow.';
+  return `<div class="card p-5 text-sm leading-relaxed">${esc(msg)}</div>`;
+}
+
 /* ---------- MEAL TRACKER (plan + today + intake + shopping) ---------- */
 function viewMeal(){
   if(!DATA){ $('view').innerHTML=backBar('Meal Tracker')+needPlan(); return; }
+  if(thrivePlanBlocked()){
+    $('view').innerHTML=backBar('Meal Tracker')+thrivePending();
+    return;
+  }
   const h=hb(), meals=h.meals||[], n=h.nutrition||{};
   let day=meals.find(m=>m.day===todayName())||meals[0];
   const t=new Date().toDateString();
@@ -532,9 +547,11 @@ function viewMeal(){
 
 /* ---------- WORKOUT TRACKER ---------- */
 function viewWorkout(){
-  const h=hb(), w=h.workouts||{}; const days=Array.isArray(w)?w:(w.days||w.week||[]);
+  const blocked=thrivePlanBlocked();
+  const h=hb(), w=blocked?{}:(h.workouts||{}); const days=Array.isArray(w)?w:(w.days||w.week||[]);
   const recent=logsOf('activity').slice(0,8);
   $('view').innerHTML=backBar('Workout Tracker')+`
+    ${blocked?`<div class="mb-3">${thrivePending()}</div>`:''}
     <div class="card p-4 mb-3">
       <div class="font-display font-semibold mb-1">Log a workout</div>
       <div class="muted text-xs mb-3">Every session counts. +15 points.</div>
@@ -692,7 +709,7 @@ async function openHandbook(){
       $('hbBody').innerHTML='<div class="text-rose-600 text-center p-6">Plan viewer failed to load. Check your connection and try again.</div>';
       return;
     }
-    $('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient||(DATA&&DATA.patient)||{}});
+    $('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient||(DATA&&DATA.patient)||{},audience:'patient',status:j.status,held:j.held===true||j.portion_hold===true,sections_ready:j.sections_ready||[]});
   }catch(e){
     $('hbBody').innerHTML='<div class="text-rose-600 text-center p-6">Could not load your plan. Try again in a moment.</div>';
   }
@@ -700,13 +717,16 @@ async function openHandbook(){
 function viewPlan(){
   if(!DATA||!DATA.patient){ $('view').innerHTML=backBar('My Plan')+needPlan(); return; }
   const hasJwt=AUTH_MODE==='jwt'&&!!JWT;
+  const blocked=thrivePlanBlocked();
   $('view').innerHTML=backBar('My Plan')+`
     <div class="card p-5 mb-3">
       <div class="font-display text-lg font-semibold mb-1">Personal Transformation Plan</div>
-      <p class="text-sm muted leading-relaxed mb-4">Your full plan: InBody breakdown, nutrition, workouts, habits, and sources — the same handbook your care team generates.</p>
+      ${blocked
+        ? `<div class="mt-2">${thrivePending()}</div>`
+        : `<p class="text-sm muted leading-relaxed mb-4">Your full plan: InBody breakdown, nutrition, workouts, habits, and sources — the same handbook your care team generates.</p>
       ${hasJwt
         ? `<button type="button" id="openHb" class="w-full py-3 rounded-xl btnp font-semibold">📖 Open my plan</button>`
-        : `<p class="text-xs muted mb-3">QR-only sessions can track meals, but the full handbook needs your portal login on this phone.</p><button type="button" class="w-full py-3 rounded-xl btnp font-semibold" onclick="showLogin()">Sign in for full plan</button>`}
+        : `<p class="text-xs muted mb-3">QR-only sessions can track meals, but the full handbook needs your portal login on this phone.</p><button type="button" class="w-full py-3 rounded-xl btnp font-semibold" onclick="showLogin()">Sign in for full plan</button>`}`}
     </div>
     <div class="card p-4">
       <div class="text-xs muted mb-1">Also on the go</div>

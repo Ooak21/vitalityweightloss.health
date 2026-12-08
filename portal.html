@@ -255,7 +255,7 @@ window.openMyHandbook = async ()=>{
     const r=await fetch(CONVEX_URL.replace('.convex.cloud','.convex.site')+'/handbook-data',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify({})});
     const j=await r.json();
     if(!j.ok||!j.handbook){ document.getElementById('hbBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">Your Personal Transformation Plan will appear here once your care team generates it.</div>'; return; }
-    document.getElementById('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient});
+    document.getElementById('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient,audience:'patient',status:j.status,held:j.held===true||j.portion_hold===true,sections_ready:j.sections_ready||[]});
   }catch(e){ document.getElementById('hbBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+e.message+'</div>'; }
 };
 let convex = null;
@@ -460,6 +460,7 @@ function reportHTML(ib){
 // serves both eras of plan data.
 function vbisToPortal(hb){
   if(!hb) return hb;
+  if(window.vbisNormalizeHandbook) hb=window.vbisNormalizeHandbook(hb);
   const n=hb.nutrition||{};
   if(!n.daily_targets && !n.week_one_meal_plan && !hb.timeline_projections) return hb; // already legacy-shaped
   const out=Object.assign({},hb);
@@ -620,7 +621,12 @@ function gamify(){
 
 function render(){
   const p=DATA.patient, ib=DATA.inbody||[], latest=ib[ib.length-1];
-  const plan=DATA.plan, hb=plan&&plan.handbook? vbisToPortal(plan.handbook) : null;
+  const plan=DATA.plan;
+  const rawHb=plan&&plan.handbook;
+  const planReview=(rawHb&&window.vbisPlanReview)?window.vbisPlanReview(rawHb,{audience:'patient'}):{applies:false,ready:true};
+  const planBlocked=!!(planReview.applies&&!planReview.ready);
+  window.__portalPlanReady=!planBlocked;
+  const hb=rawHb&&!planBlocked?vbisToPortal(rawHb):null;
   const goal = (plan&&plan.goal_weight)||(hb&&hb.summary&&hb.summary.goal_weight)||null;
   const start = (hb&&hb.summary&&hb.summary.weight)|| (ib[0]&&+ib[0].weight_lb) || null;
   // current weight: whichever measurement is most recent (scan or manual weigh-in)
@@ -698,7 +704,9 @@ function render(){
 
   // plan (handbook tabs)
   let planHtml='';
-  if (hb){
+  if (planBlocked){
+    planHtml=`<section class="card p-6"><h2 class="font-display text-lg font-semibold mb-2">Your Personal Transformation Plan</h2><p class="text-sm text-[#6b7280]">${esc(window.vbisPatientPendingMessage||'Your Personal Transformation Plan is not ready yet. Your care team is still finishing it, and it will show here when it is ready to follow.')}</p></section>`;
+  } else if (hb){
     planHtml=`<section id="planSection" class="card p-6">
       <div class="print-letterhead print-only"></div>
       <div class="flex items-center justify-between mb-1 flex-wrap gap-2">
@@ -1068,7 +1076,7 @@ function render(){
             <h1 class="font-display text-2xl font-semibold tracking-[-.5px]">Your plan</h1>
             <p class="text-sm text-[#6b7280] mt-1">The program your care team built, and the people on it.</p>
           </div>
-          ${approved}${hb?'':planCta}${planHtml}
+          ${approved}${hb||planBlocked?'':planCta}${planHtml}
           ${planSide}
         </div>
         <div class="mpanel ${_tab==='messages'?'':'hidden'}" data-panel="messages">
@@ -1265,7 +1273,7 @@ function doPrint(el){
   });
 }
 window.printReport=()=>doPrint(document.getElementById('inbodyReport'));
-window.printPlan=()=>doPrint(document.getElementById('planSection'));
+window.printPlan=()=>{ if(window.__portalPlanReady===false) return; doPrint(document.getElementById('planSection')); };
 
 // image lightbox: click any meal/exercise thumbnail to see it large
 (function(){ const lb=$('lightbox'); if(!lb) return;
@@ -1330,6 +1338,6 @@ try {
   }
 } catch (e) { console.warn('[video] card', e && e.message); }
 </script>
-<script src="handbook-render.js?v=20261206a"></script>
+<script src="handbook-render.js?v=20261208a"></script>
 </body>
 </html>
