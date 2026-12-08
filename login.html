@@ -41,7 +41,7 @@
     <h1 class="font-display text-xl font-semibold mb-1">Reset password</h1>
     <p class="text-sm text-[#6b7280] mb-5" id="resetHint">Enter your email and we will send you a reset code.</p>
     <label class="text-xs font-semibold text-[#3d4a45]">Email</label>
-    <input id="resetEmail" type="email" class="field mt-1 mb-4" placeholder="you@vitalityweightloss.health" autocomplete="username">
+    <input id="resetEmail" type="email" class="field mt-1 mb-4" placeholder="Your work email" autocomplete="username">
     <div id="resetStep2" class="hidden">
       <label class="text-xs font-semibold text-[#3d4a45]">Reset code (from your email)</label>
       <input id="resetCode" type="text" inputmode="numeric" class="field mt-1 mb-4" placeholder="8-digit code" autocomplete="one-time-code">
@@ -90,7 +90,12 @@
   const resetPanel=document.getElementById('resetPanel'), forgotLink=document.getElementById('forgotLink'), backToLogin=document.getElementById('backToLogin');
   const resetEmail=document.getElementById('resetEmail'), resetStep2=document.getElementById('resetStep2'), resetCode=document.getElementById('resetCode'), resetNewPw=document.getElementById('resetNewPw'), resetBtn=document.getElementById('resetBtn'), resetErr=document.getElementById('resetErr'), resetHint=document.getElementById('resetHint');
   let resetStage=1;
-  forgotLink.addEventListener('click', ()=>{ f.classList.add('hidden'); resetPanel.classList.remove('hidden'); resetEmail.value=(document.getElementById('email').value||'').trim(); });
+  forgotLink.addEventListener('click', ()=>{
+    f.classList.add('hidden'); resetPanel.classList.remove('hidden'); resetEmail.value=(document.getElementById('email').value||'').trim();
+    // Start over at step 1 every time, so "send a new code" works after going back.
+    resetStage=1; resetStep2.classList.add('hidden'); resetEmail.removeAttribute('readonly'); resetCode.value=''; resetNewPw.value='';
+    resetErr.classList.add('hidden'); resetBtn.textContent='Send reset code'; resetBtn.disabled=false; resetHint.textContent='Enter your email and we will send you a reset code.';
+  });
   backToLogin.addEventListener('click', ()=>{ resetPanel.classList.add('hidden'); f.classList.remove('hidden'); });
   resetBtn.addEventListener('click', async ()=>{
     resetErr.classList.add('hidden');
@@ -98,16 +103,32 @@
     if(resetStage===1){
       const email=(resetEmail.value||'').trim().toLowerCase(); if(!email){ resetErr.textContent='Enter your email.'; resetErr.classList.remove('hidden'); return; }
       resetBtn.disabled=true; resetBtn.textContent='Sending…';
-      try{ await mod.requestPasswordReset(email); }catch(_){}
+      // Show what actually happened (12/8: every failure used to read "a code is on the way").
+      try{ await mod.requestPasswordReset(email, { revealMissing:true }); }
+      catch(e){
+        const raw=(e&&e.message)||'';
+        resetErr.textContent = (e&&e.code==='no_account') ? 'No staff login uses '+email+'. Check the address, or ask an admin which email your login uses.'
+          : /Could not send reset email/i.test(raw) ? 'The code could not be sent. Try again in a minute. If it keeps failing, ask an admin to set a temporary password.'
+          : /TooManyFailedAttempts/i.test(raw) ? 'Too many tries. Wait a few minutes, then try again.'
+          : 'Could not send the code. Check your connection and try again.';
+        resetErr.classList.remove('hidden'); resetBtn.textContent='Send reset code'; resetBtn.disabled=false; return;
+      }
       resetStage=2; resetStep2.classList.remove('hidden'); resetEmail.setAttribute('readonly','readonly');
-      resetHint.textContent='If an account exists for that email, a code is on the way. Enter it below with a new password.';
+      resetHint.textContent='Code sent to '+email+'. It can take a minute, so check Spam too. It works for 20 minutes. Enter it below with a new password.';
       resetBtn.textContent='Reset password'; resetBtn.disabled=false; resetCode.focus();
     } else {
       const email=(resetEmail.value||'').trim().toLowerCase(), code=(resetCode.value||'').trim(), pw=resetNewPw.value||'';
       if(!code || pw.length<8){ resetErr.textContent='Enter the code and a new password (at least 8 characters).'; resetErr.classList.remove('hidden'); return; }
       resetBtn.disabled=true; resetBtn.textContent='Resetting…';
       try{ const { STORE_STAFF } = mod; await mod.confirmPasswordReset(email, code, pw, STORE_STAFF); location.replace('crm.html'); }
-      catch(e){ resetErr.textContent=(e&&e.message)||'That code was not valid. Try again.'; resetErr.classList.remove('hidden'); resetBtn.disabled=false; resetBtn.textContent='Reset password'; }
+      catch(e){
+        const raw=(e&&e.message)||'';
+        resetErr.textContent = /Invalid code|InvalidAccountId/i.test(raw) ? 'That code is wrong or has expired. Go back to sign in, choose Forgot password, and send a new code.'
+          : /Invalid password/i.test(raw) ? 'The new password needs at least 8 characters.'
+          : /TooManyFailedAttempts/i.test(raw) ? 'Too many tries. Wait a few minutes, then send a new code.'
+          : 'Could not reset the password. Send a new code and try again.';
+        resetErr.classList.remove('hidden'); resetBtn.disabled=false; resetBtn.textContent='Reset password';
+      }
     }
   });
 </script>

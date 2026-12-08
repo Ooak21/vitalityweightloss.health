@@ -55,14 +55,17 @@ export async function signUp(email, password, storeKey){
 }
 
 // Self-service password reset (patients AND staff/providers, same Password provider).
-// Step 1: email a one-time code. We do not reveal whether the account exists.
-export async function requestPasswordReset(email){
+// Step 1: email a one-time code. Patient pages do not reveal whether the account exists.
+// The staff login passes { revealMissing:true }: on 12/8 a staff member typed an address with no login,
+// was told "a code is on the way", and nothing ever came. Staff now see that no login uses that email.
+export async function requestPasswordReset(email, opts){
   const c = await newClient();
   try {
     await c.action('auth:signIn', { provider:'password', params:{ email, flow:'reset' } });
   } catch(e){
-    // InvalidAccountId means no account for that email — swallow so we don't leak account existence.
+    // InvalidAccountId means no account for that email. Patients: swallow so we don't leak account existence.
     if(!/InvalidAccountId/i.test((e && e.message) || '')) throw e;
+    if(opts && opts.revealMissing){ const m = new Error('No staff login uses that email.'); m.code = 'no_account'; throw m; }
   }
   return true;
 }
@@ -76,6 +79,15 @@ export async function confirmPasswordReset(email, code, newPassword, storeKey){
   if(!t || !t.token) throw new Error('That code was not valid. Request a new one and try again.');
   if(storeKey) write(storeKey, t);
   return t.token;
+}
+
+// Signed-in user changes their own password (CRM "Password" button). Needs the current password.
+// Returns { ok:true } or { ok:false, error } with a message ready to show. Other sessions are signed out.
+export async function changePassword(currentPassword, newPassword, storeKey){
+  const token = await getToken(storeKey);
+  if(!token) return { ok:false, error:'Your session ended. Sign in again, then change your password.' };
+  const c = await newClient(); c.setAuth(token);
+  return await c.action('myPassword:changeMyPassword', { currentPassword, newPassword });
 }
 
 // Return a valid access token, refreshing if near expiry. Null if no/expired session that can't refresh.

@@ -90,7 +90,7 @@
   }
   window.setUserAvatar = function(){
     const el = document.getElementById('userAvatar');
-    if(el && window.__vitUserEmail){ el.textContent = vitInitials(window.__vitUserEmail); el.title = window.__vitUserEmail; }
+    if(el && window.__vitUserEmail){ el.textContent = vitInitials(window.__vitUserEmail); el.title = window.__vitUserEmail + '. Click to change your password.'; }
   };
   document.addEventListener('DOMContentLoaded', function(){ if(window.__vitUserEmail) window.setUserAvatar(); });
   // Alert emails link to crm.html?patient=<id> (Netty 10/8: the button only opened the home page). Keep the id for this
@@ -159,7 +159,7 @@
     <div class="flex items-center gap-3 pl-4 ml-1 border-l border-[#e6e9ee]">
       <div class="relative"><button id="bellBtn" onclick="toggleBell()" title="My tasks and messages" class="relative w-8 h-8 rounded-lg border border-[#e6e9ee] text-[#6b7280] hover:text-[#0a6cf5] text-sm leading-none">🔔<span id="bellBadge" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#0a6cf5] text-white text-[10px] font-bold items-center justify-center" style="display:none">0</span></button><div id="bellPanel" class="hidden absolute right-0 top-10 w-[380px] max-h-[70vh] overflow-y-auto bg-white border border-[#e6e9ee] rounded-2xl shadow-xl z-[70] text-left"></div></div>
       <button onclick="(window.__vca?window.__vca.signOut():(window.__vitSb?window.__vitSb.auth.signOut():Promise.resolve())).then(()=>location.replace('login.html'))" class="text-xs font-medium text-[#6b7280] hover:text-[#0a6cf5] transition-colors">Sign out</button>
-      <div id="userAvatar" title="Signed in" class="w-8 h-8 rounded-full bg-[#f1f3f7] border border-[#e6e9ee] flex items-center justify-center text-xs font-semibold text-[#4b5563]">··</div>
+      <button type="button" id="userAvatar" onclick="openMyPassword()" title="Signed in. Click to change your password." class="w-8 h-8 rounded-full bg-[#f1f3f7] border border-[#e6e9ee] flex items-center justify-center text-xs font-semibold text-[#4b5563] hover:border-[#0a6cf5] hover:text-[#0a6cf5] transition-colors">··</button>
     </div>
   </div>
 </div>
@@ -3245,7 +3245,7 @@
   // ---- My email alerts (Netty 9/23: "I am getting too many alerts"). Each person turns staff alert emails on or off for
   // themselves; the practice's lists stay the default. ----
   window.openMyAlerts=async function(){
-    listModalShell('My email alerts','<div id="maBody" class="text-sm text-[#9aa0ab]">Loading…</div>','<button onclick="document.getElementById(\'listOverlay\').remove()" class="px-4 py-2 rounded-xl text-white text-sm font-semibold" style="background:#0a6cf5">Done</button>','max-w-lg');
+    listModalShell('My email alerts','<div id="maBody" class="text-sm text-[#9aa0ab]">Loading…</div>','<button onclick="openMyPassword()" class="px-4 py-2 rounded-xl border border-[#e6e9ee] text-sm font-semibold text-[#4b5563]">Change password</button><button onclick="document.getElementById(\'listOverlay\').remove()" class="px-4 py-2 rounded-xl text-white text-sm font-semibold" style="background:#0a6cf5">Done</button>','max-w-lg');
     await renderMyAlerts();
   };
   async function renderMyAlerts(){
@@ -3256,6 +3256,34 @@
       +j.alerts.map(a=>`<label class="flex items-start justify-between gap-3 py-2.5 border-b border-[#f1f3f7] cursor-pointer"><span><span class="text-[#16201d]">${esc(a.label)}</span><span class="block text-[11px] text-[#9aa0ab]">${a.on_list?'On the practice list':'Not on the practice list'}${a.pref?' · you changed this':''}</span></span><input type="checkbox" class="w-5 h-5 mt-0.5 shrink-0" ${a.gets?'checked':''} ${j.email?'':'disabled'} onchange="setMyAlert('${a.key}',this.checked)"></label>`).join('')
       +'<div id="maErr" class="text-sm text-rose-600 hidden mt-2"></div>';
   }
+  // ---- Change my password (12/8: a temporary password could only be replaced through Forgot password,
+  // which needs a mailbox the person may not open yet). Asks for the current password. ----
+  window.openMyPassword=function(){
+    const f=(id,label,ac)=>`<label class="block text-xs font-semibold text-[#3d4a45]">${label}</label><input id="${id}" type="password" class="field w-full mt-1 mb-4" autocomplete="${ac}">`;
+    listModalShell('Change password',
+      `<div><div class="text-xs text-[#6b7280] mb-4">Signed in as <b class="text-[#16201d]">${esc(window.__vitUserEmail||'')}</b>. Use at least 8 characters. Other devices signed in to this login will be signed out.</div>`
+      +f('mpCur','Current password','current-password')+f('mpNew','New password','new-password')+f('mpNew2','New password again','new-password')
+      +'<div id="mpErr" class="text-sm text-rose-600 hidden"></div><div id="mpOk" class="text-sm text-emerald-700 hidden">Password changed. Use the new one next time you sign in.</div></div>',
+      `<button onclick="document.getElementById('listOverlay').remove()" class="px-4 py-2 rounded-xl border border-[#e6e9ee] text-sm font-semibold text-[#4b5563]">Close</button><button id="mpSave" onclick="saveMyPassword()" class="px-4 py-2 rounded-xl text-white text-sm font-semibold" style="background:#0a6cf5">Change password</button>`,
+      'max-w-md');
+    const c=document.getElementById('mpCur'); if(c) c.focus();
+  };
+  window.saveMyPassword=async function(){
+    const v=(id)=>((document.getElementById(id)||{}).value||''), err=document.getElementById('mpErr'), ok=document.getElementById('mpOk'), btn=document.getElementById('mpSave');
+    const show=(m)=>{ err.textContent=m; err.classList.remove('hidden'); ok.classList.add('hidden'); };
+    err.classList.add('hidden');
+    const cur=v('mpCur'), nw=v('mpNew'), nw2=v('mpNew2');
+    if(!cur) return show('Enter your current password.');
+    if(nw.length<8) return show('The new password needs at least 8 characters.');
+    if(nw!==nw2) return show('The two new passwords do not match.');
+    if(!window.__vca){ return show('Password changes need the current sign-in. Sign out, sign in again, and retry.'); }
+    btn.disabled=true; btn.textContent='Saving…';
+    let j; try{ const { changePassword, STORE_STAFF } = await import('./auth-convex.js'); j=await changePassword(cur, nw, STORE_STAFF); }catch(e){ j={ok:false,error:'Could not change the password. Check your connection and try again.'}; }
+    btn.disabled=false; btn.textContent='Change password';
+    if(!j||!j.ok) return show((j&&j.error)||'Could not change the password.');
+    ['mpCur','mpNew','mpNew2'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+    ok.classList.remove('hidden'); btn.classList.add('hidden');
+  };
   window.setMyAlert=async function(key,on){
     const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'set_my_alert',key,on})}); const j=await r.json().catch(()=>({ok:false}));
     if(!j.ok){ const e=document.getElementById('maErr'); if(e){ e.textContent='Could not save: '+(j.error||'unknown'); e.classList.remove('hidden'); } }
