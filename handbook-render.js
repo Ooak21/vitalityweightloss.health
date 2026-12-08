@@ -87,7 +87,9 @@
     if (Array.isArray(ing)) return ing.join(", ");
     return ing == null ? "" : String(ing);
   }
-  function isPatient(opts) { return !!(opts && opts.audience === "patient"); }
+  // Client is the default. Staff validation is opt-in, so a portal, Thrive, or print
+  // call that forgets the flag cannot put internal text on the handout.
+  function isStaff(opts) { return !!(opts && opts.audience === "staff"); }
   function isVbisHandbook(hb) {
     if (!plainObject(hb)) return false;
     var n = hb.nutrition;
@@ -135,21 +137,31 @@
     return { applies: applies, ready: !!ready, held: !!held, missing: applies ? missing : [], status: status, live: live };
   }
   function missingRequired(eyebrow, title, ic) {
-    return card(head(eyebrow, title, ic) +
-      '<div class="hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>');
+    return '<div class="hb-staff-only">' + card(head(eyebrow, title, ic) +
+      '<div class="hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>') + "</div>";
   }
   function withReview(hb, opts) {
     opts = opts || {};
     var review = planReview(hb, opts);
-    opts.showMissing = !isPatient(opts) && review.applies;
+    opts.showMissing = isStaff(opts) && review.applies;
     opts._review = review;
     return opts;
   }
-  function rootShell(opts) {
-    var review = (opts && opts._review) || { applies: false, ready: true };
-    var notReady = !!(review.applies && !review.ready);
-    var block = notReady ? '<div class="hb-print-block rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">This plan is not ready to print.</div>' : "";
-    return { className: "hb-root space-y-5" + (notReady ? " hb-not-ready" : ""), block: block };
+  function rootShell() {
+    return { className: "hb-root space-y-5", block: "" };
+  }
+  function hasStored(v) { return v != null && v !== ""; }
+  // Day headers and the week chart use the stored day total when the plan has one.
+  // The meal sum is only a fallback, and only staff validation compares that sum to the target.
+  function dayDisplayed(d) {
+    var sum = portionOf(d);
+    return {
+      kcal: hasStored(d && d.daily_total_calories) ? num(d.daily_total_calories) : (sum.any ? sum.kcal : 0),
+      pro: hasStored(d && d.daily_total_protein_g) ? num(d.daily_total_protein_g) : (sum.any ? sum.pro : 0),
+      kcalText: hasStored(d && d.daily_total_calories) ? d.daily_total_calories : (sum.any ? sum.kcal : 0),
+      proText: hasStored(d && d.daily_total_protein_g) ? d.daily_total_protein_g : (sum.any ? sum.pro : 0),
+      sum: sum
+    };
   }
   function para(s) { return esc(s).replace(/\n+/g, "</p><p class=\"mt-2\">"); }
 
@@ -242,10 +254,8 @@
 
   function weeklyCalsChart(n) {
     var days = arr(n.week_one_meal_plan); if (days.length < 2) return "";
-    var vals = days.map(function (d, i) {
-      var sum = portionOf(d);
-      return sum.any ? sum.kcal : num(days[i].daily_total_calories);
-    });
+    var shownDays = days.map(dayDisplayed);
+    var vals = shownDays.map(function (d) { return d.kcal; });
     if (!vals.some(function (v) { return v > 0; })) return "";
     var dt = n.daily_targets || {}, target = num(dt.calories);
     var maxV = Math.max.apply(null, vals.concat([target])); if (maxV <= 0) return "";
@@ -256,7 +266,7 @@
       var raw = String(days[i].day || ("D" + (i + 1)));
       var lbl = /^day\s*\d/i.test(raw) ? raw.replace(/^day\s*/i, "D") : raw.slice(0, 3);
       return '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="3" fill="#0a6cf5" opacity="0.88"/>' +
-        '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 4).toFixed(1) + '" text-anchor="middle" style="font-size:9px;fill:#6b7280;font-family:Inter,system-ui,sans-serif">' + (v ? Math.round(v) : "") + "</text>" +
+        '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 4).toFixed(1) + '" text-anchor="middle" style="font-size:9px;fill:#6b7280;font-family:Inter,system-ui,sans-serif">' + (v ? esc(shownDays[i].kcalText) : "") + "</text>" +
         '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle" style="font-size:9px;fill:#9aa0ab;font-family:Inter,system-ui,sans-serif">' + esc(lbl) + "</text>";
     }).join("");
     var tgtLine = "";
@@ -264,7 +274,7 @@
       var ty = padT + plotH - (target / maxV * plotH);
       tgtLine = '<line x1="' + padX + '" y1="' + ty.toFixed(1) + '" x2="' + (W - padX) + '" y2="' + ty.toFixed(1) + '" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="4 3"/>';
     }
-    var caption = target > 0 ? '<div class="flex items-center gap-1.5 text-xs text-[#6b7280] mt-1.5"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#f59e0b"></span>Daily target: ' + Math.round(target) + ' kcal</div>' : "";
+    var caption = hasStored(dt.calories) ? '<div class="flex items-center gap-1.5 text-xs text-[#6b7280] mt-1.5"><span class="inline-block w-4 border-t-2 border-dashed" style="border-color:#f59e0b"></span>Daily target: ' + esc(dt.calories) + ' kcal</div>' : "";
     return vizBox("Calories across week 1",
       '<svg width="100%" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet" ' + CADJ + ">" + bars + tgtLine + "</svg>" + caption);
   }
@@ -278,7 +288,7 @@
 
   // Line chart: projected weight (primary) + body fat % (secondary) over the program.
   function projectionChart(ps) {
-    var pts = arr(ps).map(function (p) { return { day: num(p.day), w: num(p.projected_weight_lb), bf: num(p.projected_body_fat_pct) }; })
+    var pts = arr(ps).map(function (p) { return { day: num(p.day), w: num(p.projected_weight_lb), wLabel: p.projected_weight_lb, bf: num(p.projected_body_fat_pct) }; })
       .filter(function (p) { return p.w > 0; }).sort(function (a, b) { return a.day - b.day; });
     if (pts.length < 2) return "";
     var W = 640, H = 250, L = 46, Rp = 46, T = 20, B = 34, plotW = W - L - Rp, plotH = H - T - B;
@@ -315,7 +325,7 @@
     var legend = '<div class="flex items-center gap-4 text-xs mt-2 flex-wrap">' +
       '<span class="flex items-center gap-1.5"><span class="inline-block w-3.5 h-[3px] rounded" style="background:#0a6cf5"></span>Projected weight (lb)</span>' +
       (hasBf ? '<span class="flex items-center gap-1.5"><span class="inline-block w-3.5 h-[3px] rounded" style="background:#10b981"></span>Body fat (%)</span>' : "") +
-      '<span class="ml-auto text-[#6b7280]">Day ' + start.day + ': <b class="text-[#16201d]">' + Math.round(start.w) + ' lb</b> → Day ' + goal.day + ': <b class="text-[#0a6cf5]">' + Math.round(goal.w) + " lb</b></span></div>";
+      '<span class="ml-auto text-[#6b7280]">Day ' + start.day + ': <b class="text-[#16201d]">' + esc(start.wLabel != null && start.wLabel !== "" ? start.wLabel : start.w) + ' lb</b> → Day ' + goal.day + ': <b class="text-[#0a6cf5]">' + esc(goal.wLabel != null && goal.wLabel !== "" ? goal.wLabel : goal.w) + " lb</b></span></div>";
     return vizBox("Projected trajectory",
       '<svg width="100%" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet" ' + CADJ + ">" +
         grid + lblY + '<path d="' + area + '" fill="#0a6cf5" opacity="0.08"/><path d="' + wLine + '" fill="none" stroke="#0a6cf5" stroke-width="2.5"/>' + wDots + bfSvg + xt + "</svg>" + legend);
@@ -409,7 +419,7 @@
   function nutrition(hb, opts) {
     opts = opts || {};
     var n = hb.nutrition;
-    if (!plainObject(n)) return (opts.showMissing && !isPatient(opts)) ? missingRequired("Nutrition program", "Your eating plan", "apple") : "";
+    if (!plainObject(n)) return (opts.showMissing && isStaff(opts)) ? missingRequired("Nutrition program", "Your eating plan", "apple") : "";
     var dt = n.daily_targets || {};
     var tgt = function (l, v, u) { return v == null ? "" : '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3 text-center"><div class="font-display text-xl font-semibold text-[#16201d]">' + esc(v) + (u || "") + '</div><div class="text-[10px] uppercase tracking-wide text-[#9aa0ab] font-semibold">' + l + "</div></div>"; };
     var meal = function (slot, m) { if (!m) return "";
@@ -420,19 +430,17 @@
     var targetCal = num(dt.calories), targetPro = num(dt.protein_g);
     var offDays = [];
     var days = arr(n.week_one_meal_plan).map(function (d, i) {
-      var sum = portionOf(d);
-      var showK = sum.any ? sum.kcal : num(d.daily_total_calories);
-      var showP = sum.any ? sum.pro : num(d.daily_total_protein_g);
-      var off = dayOff(sum, targetCal, targetPro);
+      var shown = dayDisplayed(d);
+      var off = dayOff(shown.sum, targetCal, targetPro);
       if (off) offDays.push(d.day || ("Day " + (i + 1)));
-      var tone = off ? "text-amber-800 font-semibold" : "text-[#6b7280]";
-      var note = (off && !isPatient(opts)) ? '<div class="text-xs text-amber-800 px-3 pb-2">Outside the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein. This total is the meals added together, snack included.</div>" : "";
-      return '<details ' + (i === 0 ? "open" : "") + ' class="hb-mealday rounded-xl border border-[#eef0f4] bg-[#fbfcfe]"><summary class="flex items-center justify-between p-3 cursor-pointer"><span class="font-semibold text-sm text-[#16201d]">' + esc(d.day) + '</span><span class="text-xs ' + tone + '">' + esc(showK) + " kcal · " + esc(showP) + 'g protein</span></summary><div class="px-3 pb-3 space-y-2">' + meal("Breakfast", d.breakfast) + meal("Lunch", d.lunch) + meal("Dinner", d.dinner) + meal("Snack", d.snack) + note + "</div></details>";
+      var tone = (off && isStaff(opts)) ? "text-amber-800 font-semibold hb-day-off" : "text-[#6b7280]";
+      var note = (off && isStaff(opts)) ? '<div class="hb-staff-only text-xs text-amber-800 px-3 pb-2">Outside the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein. This total is the meals added together, snack included.</div>" : "";
+      return '<details ' + (i === 0 ? "open" : "") + ' class="hb-mealday rounded-xl border border-[#eef0f4] bg-[#fbfcfe]"><summary class="flex items-center justify-between p-3 cursor-pointer"><span class="font-semibold text-sm text-[#16201d]">' + esc(d.day) + '</span><span class="text-xs ' + tone + '">' + esc(shown.kcalText) + " kcal · " + esc(shown.proText) + 'g protein</span></summary><div class="px-3 pb-3 space-y-2">' + meal("Breakfast", d.breakfast) + meal("Lunch", d.lunch) + meal("Dinner", d.dinner) + meal("Snack", d.snack) + note + "</div></details>";
     }).join("");
-    var staff = !isPatient(opts);
-    var hold = (staff && offDays.length) ? '<div class="hb-staff-hold rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">These days do not match the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein: " + offDays.map(esc).join(", ") + ". The day totals are the meals added together. Do not hand this plan out until those days are inside the target.</div>" : "";
-    if (!hold && staff && handbookIsHeld(hb, opts)) hold = '<div class="hb-staff-hold rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">This plan is held. Do not hand this plan out until it is regenerated.</div>';
-    var weekMissing = (staff && opts.showMissing && !arr(n.week_one_meal_plan).length) ? '<div class="hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>' : "";
+    var staff = isStaff(opts);
+    var hold = (staff && offDays.length) ? '<div class="hb-staff-only hb-staff-hold rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">These days do not match the approved target of ' + Math.round(targetCal) + " kcal and " + Math.round(targetPro) + " g protein: " + offDays.map(esc).join(", ") + ". The day totals are the meals added together. Do not hand this plan out until those days are inside the target.</div>" : "";
+    if (!hold && staff && handbookIsHeld(hb, opts)) hold = '<div class="hb-staff-only hb-staff-hold rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">This plan is held. Do not hand this plan out until it is regenerated.</div>';
+    var weekMissing = (staff && opts.showMissing && !arr(n.week_one_meal_plan).length) ? '<div class="hb-staff-only hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 mb-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>' : "";
     var roadmap = arr(n.monthly_roadmap).map(function (m) { return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-3"><div class="flex items-center justify-between"><div class="font-semibold text-sm text-[#16201d]">Month ' + esc(m.month) + " · " + esc(m.focus) + '</div><span class="text-xs text-[#0a6cf5] font-medium">' + esc(m.calorie_adjustment) + "</span></div>" + (arr(m.key_swaps).length ? '<ul class="text-xs text-[#6b7280] mt-1 space-y-0.5">' + bullets(m.key_swaps) + "</ul>" : "") + "</div>"; }).join("");
     return card(head("Nutrition program", "Your eating plan", "apple") +
       nutritionViz(n, dt) +
@@ -446,7 +454,7 @@
     opts = opts || {};
     var w = workoutOf(hb);
     var phases = phasesOf(w);
-    if (!w || !phases.length) return (opts.showMissing && !isPatient(opts)) ? missingRequired("Workout program", (w && w.program_type) || "Your movement plan", "dumbbell") : "";
+    if (!w || !phases.length) return (opts.showMissing && isStaff(opts)) ? missingRequired("Workout program", (w && w.program_type) || "Your movement plan", "dumbbell") : "";
     var phaseHtml = phases.map(function (p, i) {
       var sd = p.sample_day || {};
       var ex = arr(sd.exercises).filter(plainObject).map(function (e) {
@@ -465,7 +473,7 @@
   function projections(hb, opts) {
     opts = opts || {};
     var ps = projectionList(hb);
-    if (!ps.length) return (opts.showMissing && !isPatient(opts)) ? missingRequired("", "Progress projections", "trending") : "";
+    if (!ps.length) return (opts.showMissing && isStaff(opts)) ? missingRequired("", "Progress projections", "trending") : "";
     var rows = ps.map(function (p) {
       return '<div class="rounded-xl bg-[#f7f8fa] border border-[#eef0f4] p-4 flex gap-4 items-center">' +
         '<div class="shrink-0 text-center" style="width:92px">' +
@@ -549,7 +557,7 @@
   function printCover(hb, p, opts) {
     var name = ((p.first || "") + " " + (p.last || "")).trim() || "Your Vitality Plan";
     var programType = (workoutOf(hb) && workoutOf(hb).program_type) || p.program_type || "Personalized program";
-    var days = hb.program_length_days || (opts && opts.program_length_days) || 90;
+    var days = hb.program_length_days || (opts && opts.program_length_days) || "";
     var issued;
     try { issued = new Date(opts && opts.generated_at ? opts.generated_at : Date.now()).toLocaleDateString("en-US", { year: "numeric", month: "numeric", day: "numeric" }); } catch (e) { issued = ""; }
     var metaCell = function (l, v) { return '<div><div class="text-[10px] uppercase tracking-[0.18em] text-[#9aa0ab] font-semibold">' + esc(l) + '</div><div class="font-semibold text-[#16201d] mt-1">' + esc(v) + "</div></div>"; };
@@ -562,7 +570,7 @@
       '<div class="hb-cover-main">' +
         '<p class="text-[12px] uppercase tracking-[0.22em] text-[#0a6cf5] font-semibold mb-3">Personal Transformation Plan</p>' +
         '<h1 class="hb-cover-name">' + esc(name) + "</h1>" +
-        '<p class="hb-cover-sub">' + esc(days) + "-day Vitality program</p>" +
+        '<p class="hb-cover-sub">' + (days ? esc(days) + "-day Vitality program" : "Vitality program") + "</p>" +
       "</div>" +
       '<div class="hb-cover-meta">' + metaCell("Issued", issued) + metaCell("Program type", programType) + metaCell("Provider", "Vitality Academies") + "</div>" +
       "</div>";
@@ -572,10 +580,9 @@
   var PRINT_CSS =
     '<style id="hb-print-css">' +
     '.hb-cover{display:none}' +
-    '.hb-print-block{display:none}' +
     '@media print{' +
-    '.hb-not-ready .hb-card,.hb-not-ready .hb-cover,.hb-not-ready .hb-screen-cover,.hb-not-ready .hb-status-banner{display:none!important}' +
-    '.hb-not-ready .hb-print-block{display:block!important}' +
+    '.hb-staff-only{display:none!important}' +
+    '.hb-day-off{color:#6b7280!important;font-weight:400!important}' +
     '@page{margin:0.65in}' +                          /* per-page top/bottom breathing room on every page */
     'body{-webkit-print-color-adjust:exact;print-color-adjust:exact;padding:0!important;max-width:none!important}' +
     '.hb-screen-cover,.hb-status-banner{display:none!important}' +
@@ -614,13 +621,12 @@
     '}' +
     "</style>";
 
-  // The stored plan stays on screen for patients and staff. hb-not-ready only
-  // replaces the body when printing a held or incomplete plan.
+  // Client copy, including print. Staff text is only added when audience is "staff".
   window.renderVbisHandbook = function (hb, opts) {
     opts = opts || {};
     hb = normalizeHandbook(hb);
     opts = withReview(hb, opts);
-    var shell = rootShell(opts);
+    var shell = rootShell();
     var p = opts.patient || {};
     return PRINT_CSS + noDash('<div class="' + shell.className + '">' + shell.block + [
       printCover(hb, p, opts), screenHeader(hb, p),
@@ -635,7 +641,7 @@
     opts = opts || {};
     hb = normalizeHandbook(hb);
     opts = withReview(hb, opts);
-    var shell = rootShell(opts);
+    var shell = rootShell();
     var ready = opts.sections_ready || [];
     var status = opts.status;
     var isLive = status === "generating" || status === "partial";

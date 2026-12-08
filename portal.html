@@ -623,8 +623,6 @@ function render(){
   const p=DATA.patient, ib=DATA.inbody||[], latest=ib[ib.length-1];
   const plan=DATA.plan;
   const rawHb=plan&&plan.handbook;
-  const planReview=(rawHb&&window.vbisPlanReview)?window.vbisPlanReview(rawHb,{audience:'patient'}):{applies:false,ready:true};
-  window.__portalPlanReady=!(planReview.applies&&!planReview.ready);
   const hb=rawHb?vbisToPortal(rawHb):null;
   const goal = (plan&&plan.goal_weight)||(hb&&hb.summary&&hb.summary.goal_weight)||null;
   const start = (hb&&hb.summary&&hb.summary.weight)|| (ib[0]&&+ib[0].weight_lb) || null;
@@ -1270,10 +1268,7 @@ function doPrint(el){
   });
 }
 window.printReport=()=>doPrint(document.getElementById('inbodyReport'));
-window.printPlan=()=>{
-  if(window.__portalPlanReady===false){ alert('This plan is not ready to print yet.'); return; }
-  doPrint(document.getElementById('planSection'));
-};
+window.printPlan=()=>doPrint(document.getElementById('planSection'));
 
 // image lightbox: click any meal/exercise thumbnail to see it large
 (function(){ const lb=$('lightbox'); if(!lb) return;
@@ -1338,6 +1333,6 @@ try {
   }
 } catch (e) { console.warn('[video] card', e && e.message); }
 </script>
-<script src="handbook-render.js?v=20261208b"></script>
+<script src="handbook-render.js?v=20261208c"></script>
 </body>
 </html>
