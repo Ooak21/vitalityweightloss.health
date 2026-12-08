@@ -134,16 +134,9 @@
     var ready = applies ? (!held && !live && missing.length === 0) : !held;
     return { applies: applies, ready: !!ready, held: !!held, missing: applies ? missing : [], status: status, live: live };
   }
-  var PATIENT_PENDING = "Your Personal Transformation Plan is not ready yet. Your care team is still finishing it, and it will show here when it is ready to follow.";
   function missingRequired(eyebrow, title, ic) {
     return card(head(eyebrow, title, ic) +
       '<div class="hb-missing rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-950">This required section is missing, so the plan is not ready to hand out.</div>');
-  }
-  function patientPendingHtml() {
-    return '<div class="hb-root hb-patient-pending space-y-5">' + card(
-      head("Personal Transformation Plan", "Not ready yet", "sparkle") +
-      '<p class="text-sm text-[#4b5563] leading-relaxed">' + esc(PATIENT_PENDING) + "</p>"
-    ) + "</div>";
   }
   function withReview(hb, opts) {
     opts = opts || {};
@@ -621,11 +614,12 @@
     '}' +
     "</style>";
 
+  // The stored plan stays on screen for patients and staff. hb-not-ready only
+  // replaces the body when printing a held or incomplete plan.
   window.renderVbisHandbook = function (hb, opts) {
     opts = opts || {};
     hb = normalizeHandbook(hb);
     opts = withReview(hb, opts);
-    if (isPatient(opts) && !opts._review.ready) return noDash(patientPendingHtml());
     var shell = rootShell(opts);
     var p = opts.patient || {};
     return PRINT_CSS + noDash('<div class="' + shell.className + '">' + shell.block + [
@@ -641,7 +635,6 @@
     opts = opts || {};
     hb = normalizeHandbook(hb);
     opts = withReview(hb, opts);
-    if (isPatient(opts) && !opts._review.ready) return noDash(patientPendingHtml());
     var shell = rootShell(opts);
     var ready = opts.sections_ready || [];
     var status = opts.status;
@@ -673,5 +666,4 @@
 
   window.vbisNormalizeHandbook = normalizeHandbook;
   window.vbisPlanReview = function (hb, opts) { return planReview(hb, opts); };
-  window.vbisPatientPendingMessage = PATIENT_PENDING;
 })();

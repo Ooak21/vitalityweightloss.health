@@ -4272,17 +4272,10 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
       // Plan card summary: the real narrative is handbook.executive_summary (string). Guard against
       // objects (handbook.ai_analysis etc. are objects → were rendering "[object Object]").
       const _hb = (plan && plan.handbook) || {};
-      const _rev = window.vbisPlanReview ? window.vbisPlanReview(_hb, { audience:'patient' }) : { applies:false, ready:true };
-      const _planReady = !_rev.applies || _rev.ready;
-      let planSummary = '';
-      if (plan && !_planReady) {
-        planSummary = window.vbisPatientPendingMessage || 'Your Personal Transformation Plan is not ready yet. Your care team is still finishing it, and it will show here when it is ready to follow.';
-      } else {
-        planSummary = [_hb.executive_summary, _hb.inbody_analysis].find(v=>typeof v==='string'&&v.trim()) || '';
-        planSummary = planSummary.trim().replace(/\s+/g,' ');
-        if(planSummary.length>360) planSummary = planSummary.slice(0,360).replace(/\s+\S*$/,'')+'…';
-        if(!planSummary) planSummary = 'Your personalized plan is ready. Tap to open the full transformation plan.';
-      }
+      let planSummary = [_hb.executive_summary, _hb.inbody_analysis].find(v=>typeof v==='string'&&v.trim()) || '';
+      planSummary = planSummary.trim().replace(/\s+/g,' ');
+      if(planSummary.length>360) planSummary = planSummary.slice(0,360).replace(/\s+\S*$/,'')+'…';
+      if(!planSummary) planSummary = 'Your personalized plan is ready. Tap to open the full transformation plan.';
       const rewardsBlock = `
         <div class="glass border border-[#e6e9ee] rounded-2xl p-5 mb-6">
           <div class="flex items-center justify-between mb-3"><div class="text-xs font-semibold tracking-[.12em] text-[#0a6cf5] uppercase">Rewards</div><span class="text-xs text-[#9aa0ab]">${g.earned}/${g.badges.length} badges${g.ptsToday?` · +${g.ptsToday} today`:''}</span></div>
@@ -8607,7 +8600,7 @@ HARD RULES:
   }
 </script>
 <script src="assets/qrcode.min.js"></script>
-<script src="handbook-render.js?v=20261208a"></script>
+<script src="handbook-render.js?v=20261208b"></script>
 <!-- ===================== 3D BODY COMPOSITION MAP =====================
   Same stack as the IBS neuro scanner (three@0.128 + GLTFLoader + OrbitControls).
   A neutral translucent figure (procedural by default) carries a data layer of
