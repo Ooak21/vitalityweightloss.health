@@ -608,13 +608,40 @@
       ov.onclick=e=>{ if(e.target===ov){ __stopHbPoll(); ov.remove(); } };
       document.body.appendChild(ov);
     }
-    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Personal Transformation Plan</div><div class="flex items-center gap-2"><button onclick="window.__printEl(\'hbBody\',\'Personal Transformation Plan\')" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="__stopHbPoll();document.getElementById(\'hbOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="hbBody">Loading…</div></div>';
+    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Personal Transformation Plan</div><div class="flex items-center gap-2"><button type="button" onclick="window.__printHandbook()" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="__stopHbPoll();document.getElementById(\'hbOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="hbBody">Loading…</div></div>';
     return ov;
   }
-  function __renderHbPayload(j){
-    const renderFn = window.renderVbisHandbookProgressive || window.renderVbisHandbook;
-    return renderFn(j.handbook || {}, { patient: j.patient, sections_ready: j.sections_ready || [], status: j.status });
+  function __hbViewOpts(j){
+    return { patient: j.patient, sections_ready: j.sections_ready || [], status: j.status, audience: 'staff', held: j.held === true || j.portion_hold === true };
   }
+  function __renderHbPayload(j){
+    window.__hbSource = j;
+    const opts = __hbViewOpts(j);
+    const renderFn = window.renderVbisHandbookProgressive || window.renderVbisHandbook;
+    return renderFn(j.handbook || {}, opts);
+  }
+  // Print is the copy a patient can be handed. It uses the client renderer, so staff
+  // validation stays on the CRM screen and is not in the printed plan.
+  window.__printHandbook = function(){
+    const j = window.__hbSource;
+    if (!j || typeof window.renderVbisHandbook !== 'function'){
+      alert('The plan is still loading.');
+      return;
+    }
+    const html = window.renderVbisHandbook(j.handbook || {}, {
+      patient: j.patient,
+      audience: 'patient',
+      status: j.status,
+      generated_at: j.generated_at
+    });
+    const holder = document.createElement('div');
+    holder.id = 'hbPrintClient';
+    holder.style.display = 'none';
+    holder.innerHTML = html;
+    document.body.appendChild(holder);
+    window.__printEl('hbPrintClient', 'Personal Transformation Plan');
+    holder.remove();
+  };
   async function __pollHandbook(pid){
     const body=document.getElementById('hbBody'); if(!body) return;
     try{
@@ -634,6 +661,7 @@
     }catch(e){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+e.message+'</div>'; __stopHbPoll(); }
   }
   window.openVbisHandbook = async function(pid){
+    window.__hbSource = null;
     __ensureHbOverlay();
     __stopHbPoll();
     await __pollHandbook(pid);
@@ -1818,6 +1846,10 @@
     // Self-contained escaper — never depends on an outer `esc` (this file has none).
     const e=(s)=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     if(!hb) return '<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">No plan yet for this patient. Click “Generate plan,” then re-open.</div>';
+    const review = window.vbisPlanReview ? window.vbisPlanReview(hb, { audience:'staff' }) : null;
+    const notice = (review && review.applies && !review.ready)
+      ? `<div class="hb-staff-only rounded-xl bg-amber-50 border border-amber-200 p-3 mb-4 text-sm text-amber-950">${review.held ? 'This plan is held. Do not hand this plan out.' : 'A required section is missing. Do not hand this plan out.'}${review.missing && review.missing.length ? ' Missing: ' + review.missing.map(e).join(', ') + '.' : ''}</div>`
+      : '';
     const n=hb.nutrition||{}, w=hb.workouts||{};
     const macro=(l,v)=>(v==null||v==='')?'':`<div class="bg-[#f7f8fa] border border-[#e6e9ee] rounded-xl p-3"><div class="text-[11px] text-[#6b7280]">${l}</div><div class="font-semibold text-lg">${e(v)}</div></div>`;
     const meals=(hb.meals||[]).map((d,i)=>`<details ${i===0?'open':''} class="rounded-xl border border-[#eef0f4] bg-[#fbfcfe] mb-2"><summary class="flex justify-between p-3 cursor-pointer"><span class="font-semibold">${e(d.day)}</span><span class="text-xs text-[#6b7280]">${e(d.kcal||'')} kcal</span></summary><div class="px-3 pb-3 space-y-2">${(d.items||[]).map(m=>`<div class="border-l-2 border-[#d6e6ff] pl-3"><div class="text-[11px] uppercase tracking-wide text-[#0a6cf5] font-semibold">${e(m.meal||'')}</div><div class="text-sm font-semibold">${e(m.name||'')} <span class="text-[#9aa0ab] font-normal">${m.kcal?'· '+e(m.kcal)+' kcal':''} ${m.protein?'· '+e(m.protein)+'g P':''}</span></div>${m.ingredients?`<div class="text-xs text-[#6b7280]">${e(m.ingredients)}</div>`:''}${m.instructions?`<div class="text-xs text-[#9aa0ab] italic">${e(m.instructions)}</div>`:''}</div>`).join('')}</div></details>`).join('');
@@ -1828,6 +1860,7 @@
     const sec=(t,body)=>body?`<div class="mb-5"><div class="text-xs font-semibold tracking-[.12em] text-[#0a6cf5] uppercase mb-2">${t}</div>${body}</div>`:'';
     return `<div class="bg-white rounded-2xl p-6">
       <div class="mb-4"><div class="font-display text-xl font-semibold">${e((patient&&((patient.first||'')+' '+(patient.last||'')).trim())||'Patient')} · Plan</div>${goal?`<div class="text-sm text-[#6b7280]">Goal weight: ${e(goal)} lb</div>`:''}</div>
+      ${notice}
       ${sec('Daily targets', `<div class="grid grid-cols-3 gap-2">${macro('Calories',n.calories)}${macro('Protein',(n.protein!=null?n.protein+'g':''))}${macro('Carbs',(n.carbs!=null?n.carbs+'g':''))}${macro('Fat',(n.fat!=null?n.fat+'g':''))}${macro('Fiber',(n.fiber!=null?n.fiber+'g':''))}${macro('Water',(n.water!=null?n.water+'oz':''))}</div>${(n.tags&&n.tags.length)?`<div class="text-xs text-[#6b7280] mt-2">Tailored for: ${n.tags.map(e).join(' · ')}</div>`:''}`)}
       ${sec('7-day meal plan', meals)}
       ${sec('Workout program'+(w.type?' · '+e(w.type):''), workouts)}
@@ -1836,10 +1869,22 @@
       ${sec('Smart swaps', subs?`<ul class="space-y-1">${subs}</ul>`:'')}
     </div>`;
   }
+  window.__printPatientPlan = function(){
+    const body = document.getElementById('planBody');
+    if (!body) return;
+    const holder = document.createElement('div');
+    holder.id = 'planPrintClient';
+    holder.style.display = 'none';
+    holder.innerHTML = body.innerHTML;
+    holder.querySelectorAll('.hb-staff-only').forEach(function(n){ n.remove(); });
+    document.body.appendChild(holder);
+    window.__printEl('planPrintClient', 'Patient Plan');
+    holder.remove();
+  };
   window.openPlan = async function(pid){
     let ov=document.getElementById('planOverlay');
     if(!ov){ ov=document.createElement('div'); ov.id='planOverlay'; ov.className='fixed inset-0 z-[70] bg-black/40 overflow-y-auto'; ov.onclick=e=>{ if(e.target===ov) ov.remove(); }; document.body.appendChild(ov); }
-    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Patient Plan</div><div class="flex items-center gap-2"><button onclick="window.__printEl(\'planBody\',\'Patient Plan\')" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="document.getElementById(\'planOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="planBody">Loading…</div></div>';
+    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Patient Plan</div><div class="flex items-center gap-2"><button type="button" onclick="window.__printPatientPlan()" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="document.getElementById(\'planOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="planBody">Loading…</div></div>';
     try{
       const r=await fetch(CONVEX_URL+'/plan-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({patient_id:pid})});
       const j=await r.json();
@@ -8569,7 +8614,7 @@ HARD RULES:
   }
 </script>
 <script src="assets/qrcode.min.js"></script>
-<script src="handbook-render.js?v=20261206a"></script>
+<script src="handbook-render.js?v=20261208c"></script>
 <!-- ===================== 3D BODY COMPOSITION MAP =====================
   Same stack as the IBS neuro scanner (three@0.128 + GLTFLoader + OrbitControls).
   A neutral translucent figure (procedural by default) carries a data layer of
