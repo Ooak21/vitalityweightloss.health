@@ -6651,13 +6651,13 @@ HARD RULES:
   const IOP_ICD10_SHAPE=/^[A-TV-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?$/; // billing's pattern (lib/autoCodeRules ICD10_SHAPE), checked at signing
   const IOP_DX_MAX=12;
   const iopLabel=(t)=>`<div class="text-[11px] font-semibold uppercase tracking-wide text-[#6b7280] mb-1">${t}</div>`;
-  const iopTa=(id,label,key,rows)=>`<div>${iopLabel(label)}<textarea id="${id}" rows="${rows||3}" maxlength="8000" class="field w-full resize-y" placeholder="${esc(IOP_GUIDE[key])}"></textarea></div>`;
+  const iopTa=(id,label,key,rows)=>`<div>${iopLabel(label)}<textarea id="${id}" rows="${rows||3}" class="field w-full resize-y" placeholder="${esc(IOP_GUIDE[key])}"></textarea></div>`;
   function noteIopFields(){
     return `<div id="noteIopBox" class="hidden space-y-3">
       <div id="iopStdNote" class="hidden text-[11px] text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2">This note also has entries in the standard sections shown below. They save and print with the IOP note. Clear them there if they do not belong.</div>
       <div id="iopKeptNote" class="hidden text-[11px] text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2">This note is no longer an IOP group session, but its IOP sections still hold entries. They save and print with the note. Clear them if they do not belong.</div>
       <div id="iopIntro" class="text-[11px] text-[#6b7280]">IOP group session. One note per patient. Every section is needed before signing.</div>
-      <div>${iopLabel('Session name')}<input id="iopSessionName" maxlength="200" class="field w-full" placeholder="${esc(IOP_GUIDE.session_name)}"></div>
+      <div>${iopLabel('Session name')}<input id="iopSessionName" class="field w-full" placeholder="${esc(IOP_GUIDE.session_name)}"></div>
       ${iopTa('iopSessionRemark','Session remark','session_remark',3)}
       <div>${iopLabel('Group size')}<input id="iopGroupSize" type="number" min="1" max="200" step="1" class="field w-28" placeholder="Patients"><div class="text-[11px] text-[#9aa0ab] mt-1">${esc(IOP_GUIDE.group_size)}</div></div>
       ${iopTa('iopIndividualRemark','Individual remark','individual_remark',4)}
@@ -6691,8 +6691,11 @@ HARD RULES:
   window.iopAddDx=function(code,label,silent){
     const box=document.getElementById('iopDxRows'); if(!box) return;
     if(!silent&&box.children.length>=IOP_DX_MAX){ alert('A claim carries at most '+IOP_DX_MAX+' diagnoses.'); return; }
+    // Any edit a person makes to the rows marks them dirty, so they stay in view and save (syncIopMode, collectIopArgs).
+    // The silent fill from a saved note does not. No maxlength: a paste is never cut; the server names what is too long.
+    if(!silent) window.__iopDxDirty=true;
     const d=document.createElement('div'); d.className='flex items-center gap-2 iop-dx';
-    d.innerHTML=`<input class="field text-xs py-1 w-28 shrink-0 uppercase iop-dx-code" maxlength="16" placeholder="ICD-10" oninput="iopDxCheck()"><input class="field text-xs py-1 flex-1 min-w-0 iop-dx-label" maxlength="200" placeholder="Description" oninput="iopDxCheck()"><button type="button" class="text-[#be123c] text-xs font-semibold px-2" aria-label="Remove diagnosis" onclick="this.parentElement.remove();iopDxCheck()">×</button>`;
+    d.innerHTML=`<input class="field text-xs py-1 w-28 shrink-0 uppercase iop-dx-code" placeholder="ICD-10" oninput="window.__iopDxDirty=true;iopDxCheck()"><input class="field text-xs py-1 flex-1 min-w-0 iop-dx-label" placeholder="Description" oninput="window.__iopDxDirty=true;iopDxCheck()"><button type="button" class="text-[#be123c] text-xs font-semibold px-2" aria-label="Remove diagnosis" onclick="window.__iopDxDirty=true;this.parentElement.remove();iopDxCheck()">×</button>`;
     box.appendChild(d);
     if(code) d.querySelector('.iop-dx-code').value=code;
     if(label) d.querySelector('.iop-dx-label').value=label;
@@ -6719,6 +6722,7 @@ HARD RULES:
     // Fill the empty starter row first, then add rows.
     [...document.querySelectorAll('#iopDxRows .iop-dx')].filter(r=>!(r.querySelector('.iop-dx-code').value||'').trim()&&!(r.querySelector('.iop-dx-label').value||'').trim()).forEach(r=>r.remove());
     probs.forEach(p=>window.iopAddDx(String(p.code).trim().toUpperCase(), p.label||'', true));
+    window.__iopDxDirty=true;
     window.iopDxCheck();
   };
   window.iopTimeCheck=function(){
@@ -6749,7 +6753,9 @@ HARD RULES:
     // print with the note; clearing them there removes them.
     const left=!on&&iopHasEntry('noteIopBox');
     if(on||left) window.__iopTouched=true;
-    show('noteIopBox',on||left); show('noteIopDxBox',on||left); show('iopKeptNote',left); show('iopIntro',on);
+    // Diagnosis rows edited in IOP mode stay in view after switching back, and save (collectIopArgs).
+    const keepDx=!on&&!!window.__iopDxDirty;
+    show('noteIopBox',on||left); show('noteIopDxBox',on||left||keepDx); show('iopKeptNote',left); show('iopIntro',on);
     // The InBody weight the editor drops into Objective on open is not part of a group session note: it is taken out
     // while the note is an IOP note (only if nobody changed it) and put back if the type is switched away again. It is
     // put back only when this code took it out: switching between the other types changes nothing, as before.
@@ -6783,9 +6789,9 @@ HARD RULES:
       individual_remark:t('iopIndividualRemark'), time_total_min:num('iopTimeTotal'), time_direct_min:num('iopTimeDirect'),
       time_independent_min:num('iopTimeIndep'), participation:t('iopParticipation'), interventions:t('iopInterventions'),
       treatment_goals:t('iopTreatmentGoals') } };
-    // Diagnoses go only when the rows were in view or came from an IOP note: a note that merely peeked at IOP mode
-    // keeps its diagnoses exactly as they were.
-    if(shown||had) out.diagnoses=diagnoses;
+    // Diagnoses go only when the rows were in view, came from an IOP note, or were edited: a note that merely peeked
+    // at IOP mode keeps its diagnoses exactly as they were.
+    if(shown||had||window.__iopDxDirty) out.diagnoses=diagnoses;
     return out;
   }
   function fillIopFields(n){
@@ -7393,7 +7399,7 @@ HARD RULES:
     if(note){ set('noteSubjective',note.subjective); set('noteObjective',note.objective); set('noteAssessment',note.assessment); set('notePlan',note.plan); fillEmFields(note); fillIopFields(note); }
     if(note && note.transcript){ const sec=document.getElementById('noteTranscriptSec'), box=document.getElementById('noteTranscriptBox'); if(sec&&box){ box.textContent=note.transcript; sec.classList.remove('hidden'); } }
     else if(patient.inbody && patient.inbody.weight_lb!=null && !(note && note.encounter_type==='iop_group')){ const pre=`Weight: ${patient.inbody.weight_lb} lb (InBody ${fmtDate(patient.inbody.test_date)})\n`; set('noteObjective', pre); window.__noteCtx.objPrefill=pre; }
-    window.__iopTouched=false; window.__iopHadAtOpen=!!(note&&(note.iop||note.encounter_type==='iop_group'));
+    window.__iopTouched=false; window.__iopDxDirty=false; window.__iopHadAtOpen=!!(note&&(note.iop||note.encounter_type==='iop_group'));
     window.syncIopMode();
     // MDM table is fetched once per session, then the badge paints. Failure here must not break the
     // editor. The note still saves, the server just computes the level without a live preview.
