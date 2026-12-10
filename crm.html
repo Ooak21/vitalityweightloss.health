@@ -6648,7 +6648,7 @@ HARD RULES:
     treatment_goals:"Identify the treatment goals and objectives addressed during the session, including how the session supports the patient's individualized treatment plan, recovery, behavioral changes, emotional regulation, personal accountability, and overall functioning. Document progress toward identified goals when applicable.",
     plan:"Document the plan for continued treatment, including follow-up sessions, assigned therapeutic activities, continued skill development, areas requiring further exploration, and any recommended modifications to the patient's treatment approach.",
   };
-  const IOP_ICD10_SHAPE=/^[A-Z][0-9][0-9A-Z](\.?[0-9A-Z]{1,4})?$/; // same pattern the server checks at signing
+  const IOP_ICD10_SHAPE=/^[A-TV-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?$/; // billing's pattern (lib/autoCodeRules ICD10_SHAPE), checked at signing
   const IOP_DX_MAX=12;
   const iopLabel=(t)=>`<div class="text-[11px] font-semibold uppercase tracking-wide text-[#6b7280] mb-1">${t}</div>`;
   const iopTa=(id,label,key,rows)=>`<div>${iopLabel(label)}<textarea id="${id}" rows="${rows||3}" maxlength="8000" class="field w-full resize-y" placeholder="${esc(IOP_GUIDE[key])}"></textarea></div>`;
@@ -6701,7 +6701,9 @@ HARD RULES:
     const rows=[...document.querySelectorAll('#iopDxRows .iop-dx')].map(r=>({ code:((r.querySelector('.iop-dx-code')||{}).value||'').trim().toUpperCase(), label:((r.querySelector('.iop-dx-label')||{}).value||'').trim() }));
     const msgs=[];
     const bad=rows.map(r=>r.code).filter(c=>c&&!IOP_ICD10_SHAPE.test(c));
-    if(bad.length) msgs.push('Check the code format: '+bad.join(', ')+'. An ICD-10 code is a letter, a digit, a third character, then an optional dot and up to four more.');
+    if(bad.length) msgs.push('Check the code format: '+bad.join(', ')+'. Write an ICD-10 code with its dot, as in F33.1.');
+    const codes=rows.map(r=>r.code).filter(Boolean), dups=[...new Set(codes.filter((c,i)=>codes.indexOf(c)<i))];
+    if(dups.length) msgs.push('Listed twice: '+dups.join(', ')+'. Remove the repeat before signing.');
     const noCode=rows.filter(r=>!r.code&&r.label).length;
     if(noCode) msgs.push((noCode===1?'A diagnosis has':noCode+' diagnoses have')+' a description but no ICD-10 code. Add the code or remove the row before signing.');
     const filled=rows.filter(r=>r.code||r.label).length;
@@ -6746,11 +6748,16 @@ HARD RULES:
     // A note switched away from IOP whose IOP sections still hold entries keeps them in view, because they save and
     // print with the note; clearing them there removes them.
     const left=!on&&iopHasEntry('noteIopBox');
+    if(on||left) window.__iopTouched=true;
     show('noteIopBox',on||left); show('noteIopDxBox',on||left); show('iopKeptNote',left); show('iopIntro',on);
     // The InBody weight the editor drops into Objective on open is not part of a group session note: it is taken out
-    // while the note is an IOP note (only if nobody changed it) and put back if the type is switched away again.
-    const obj=document.getElementById('noteObjective'), pre=(window.__noteCtx||{}).objPrefill;
-    if(obj&&pre){ if(on&&obj.value===pre) obj.value=''; else if(!on&&!obj.value.trim()) obj.value=pre; }
+    // while the note is an IOP note (only if nobody changed it) and put back if the type is switched away again. It is
+    // put back only when this code took it out: switching between the other types changes nothing, as before.
+    const nctx=window.__noteCtx||{}, obj=document.getElementById('noteObjective'), pre=nctx.objPrefill;
+    if(obj&&pre){
+      if(on&&obj.value===pre){ obj.value=''; nctx.objRemoved=true; }
+      else if(!on&&nctx.objRemoved){ if(!obj.value.trim()) obj.value=pre; nctx.objRemoved=false; }
+    }
     // Empty standard parts are hidden in IOP mode. A part that holds an entry stays in view: it saves and prints with
     // the note, so the provider has to be able to see it before signing. The E/M level picks are not counted: an IOP
     // note keeps no E/M level (the server drops them).
@@ -6764,14 +6771,22 @@ HARD RULES:
   /** The IOP sections and the diagnosis rows, whenever they are on screen: an IOP note, or a note switched away from
    *  IOP whose sections still hold entries (so edits there save, and clearing them removes them). */
   function collectIopArgs(){
-    if(!isIopMode()&&!iopBoxShown()) return {};
+    // The sections are also sent when the note had IOP content at open or the panel was shown in this editor: clearing
+    // them and then switching type must clear them on the server, not leave them stored.
+    const shown=isIopMode()||iopBoxShown(), had=!!window.__iopHadAtOpen;
+    if(!shown&&!had&&!window.__iopTouched) return {};
     const t=id=>((document.getElementById(id)||{}).value||'');
-    const num=id=>{ const raw=t(id).trim(); if(raw==='') return undefined; const v=Number(raw); return Number.isFinite(v)?v:raw; };
+    // A number box holding something unreadable reads as ''. Send it as text so the server refuses it by name.
+    const num=id=>{ const e=document.getElementById(id); if(e&&e.validity&&e.validity.badInput) return 'unreadable'; const raw=t(id).trim(); if(raw==='') return undefined; const v=Number(raw); return Number.isFinite(v)?v:raw; };
     const diagnoses=[...document.querySelectorAll('#iopDxRows .iop-dx')].map(r=>({ code:((r.querySelector('.iop-dx-code')||{}).value||'').trim().toUpperCase(), label:((r.querySelector('.iop-dx-label')||{}).value||'').trim() })).filter(d=>d.code||d.label);
-    return { iop:{ session_name:t('iopSessionName'), session_remark:t('iopSessionRemark'), group_size:num('iopGroupSize'),
+    const out={ iop:{ session_name:t('iopSessionName'), session_remark:t('iopSessionRemark'), group_size:num('iopGroupSize'),
       individual_remark:t('iopIndividualRemark'), time_total_min:num('iopTimeTotal'), time_direct_min:num('iopTimeDirect'),
       time_independent_min:num('iopTimeIndep'), participation:t('iopParticipation'), interventions:t('iopInterventions'),
-      treatment_goals:t('iopTreatmentGoals') }, diagnoses };
+      treatment_goals:t('iopTreatmentGoals') } };
+    // Diagnoses go only when the rows were in view or came from an IOP note: a note that merely peeked at IOP mode
+    // keeps its diagnoses exactly as they were.
+    if(shown||had) out.diagnoses=diagnoses;
+    return out;
   }
   function fillIopFields(n){
     const i=(n&&n.iop)||{};
@@ -7118,7 +7133,7 @@ HARD RULES:
     box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Loading encounters…</div>');
     let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load encounters.</div>'); return; }
     if(!j || j.ok===false){ box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Encounter notes are available to providers and admins.</div>'); return; }
-    window.__chartNotes=j.notes||[];
+    window.__chartNotes=j.notes||[]; window.__chartFeatures=j.features||{};
     const list=window.__chartNotes.length?window.__chartNotes.map(renderNoteCard).join(''):'<div class="text-sm text-[#9aa0ab]">No encounter notes yet.</div>';
     const newBtn=j.canWrite?`<button onclick="openNoteEditor('${pid}')" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8]">+ New encounter</button>`:'';
     box.innerHTML=chartSection('Encounter notes', newBtn, `<div class="space-y-3">${list}</div>`);
@@ -7357,11 +7372,14 @@ HARD RULES:
       document.body.appendChild(ov); return;
     }
     const typeVal=note?note.encounter_type:'follow_up', dateVal=note?(note.encounter_date||today):today;
-    const typeOpts=Object.entries(NOTE_TYPE_LABELS).map(([k,vv])=>`<option value="${k}" ${k===typeVal?'selected':''}>${vv}</option>`).join('');
+    // IOP only when the backend has said it supports it (or the note already is one): a page deployed before its
+    // backend would otherwise save IOP notes as "Clinical note" and drop their sections.
+    const typeOpts=Object.entries(NOTE_TYPE_LABELS).filter(([k])=>k!=='iop_group'||typeVal==='iop_group'||!!(window.__chartFeatures&&window.__chartFeatures.iop_group))
+      .map(([k,vv])=>`<option value="${k}" ${k===typeVal?'selected':''}>${vv}</option>`).join('');
     // A brand-new note with no prior signed note has nothing to carry forward, so the button only
     // appears when there is one to seed from.
     const hasPrior=(window.__chartNotes||[]).some(x=>x.status==='signed');
-    const carryBtn=(isNew&&hasPrior)?`<button onclick="carryForwardNote()" class="px-3 py-2 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-sm font-semibold hover:bg-[#0a6cf5]/10" title="Copy the review of systems, exam, diagnoses, education, prevention and follow-up from the last signed note. Findings that justify this visit are never carried.">Carry forward</button>`:'';
+    const carryBtn=(isNew&&hasPrior)?`<button onclick="carryForwardNote()" class="px-3 py-2 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-sm font-semibold hover:bg-[#0a6cf5]/10" title="Copy the review of systems, exam, diagnoses, education, prevention and follow-up from the last signed note. Findings that justify this visit are never carried. An IOP group session takes only the diagnoses and location.">Carry forward</button>`:'';
     const visitVal=note?(note.visit_type||''):'';
     ov.innerHTML=`<div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl my-6"><div class="flex items-center justify-between p-4 border-b border-[#e6e9ee]"><div><div class="font-display text-lg font-semibold">${isNew?'New encounter note':'Edit encounter draft'}</div><div class="text-xs text-[#6b7280]">${esc(pname)}</div></div><button onclick="document.getElementById('noteOverlay').remove()" class="text-[#9aa0ab] hover:text-[#16201d] text-2xl leading-none">×</button></div>
       <div class="p-5 space-y-3"><div class="flex gap-3 flex-wrap items-end"><label class="text-xs font-semibold text-[#3d4a45]">Encounter type<select id="noteType" onchange="syncIopMode()" class="field mt-1 block">${typeOpts}</select></label><label id="noteVisitTypeWrap" class="text-xs font-semibold text-[#3d4a45]">Visit type<select id="noteVisitType" onchange="renderMdm()" class="field mt-1 block"><option value="">Not set</option><option value="new" ${visitVal==='new'?'selected':''}>New patient</option><option value="established" ${visitVal==='established'?'selected':''}>Established</option></select></label><label class="text-xs font-semibold text-[#3d4a45]">Date of service<input id="noteDate" type="date" value="${dateVal}" class="field mt-1 block"></label><label class="text-xs font-semibold text-[#3d4a45]">Location<input id="noteLocation" class="field mt-1 block" placeholder="Office"></label><button id="noteTplBtn" onclick="applyNoteTemplate()" class="px-3 py-2 rounded-xl border border-[#0a6cf5]/40 text-[#0a6cf5] text-sm font-semibold hover:bg-[#0a6cf5]/10">Use template</button>${carryBtn}</div>${noteRefStrip()}
@@ -7375,6 +7393,7 @@ HARD RULES:
     if(note){ set('noteSubjective',note.subjective); set('noteObjective',note.objective); set('noteAssessment',note.assessment); set('notePlan',note.plan); fillEmFields(note); fillIopFields(note); }
     if(note && note.transcript){ const sec=document.getElementById('noteTranscriptSec'), box=document.getElementById('noteTranscriptBox'); if(sec&&box){ box.textContent=note.transcript; sec.classList.remove('hidden'); } }
     else if(patient.inbody && patient.inbody.weight_lb!=null && !(note && note.encounter_type==='iop_group')){ const pre=`Weight: ${patient.inbody.weight_lb} lb (InBody ${fmtDate(patient.inbody.test_date)})\n`; set('noteObjective', pre); window.__noteCtx.objPrefill=pre; }
+    window.__iopTouched=false; window.__iopHadAtOpen=!!(note&&(note.iop||note.encounter_type==='iop_group'));
     window.syncIopMode();
     // MDM table is fetched once per session, then the badge paints. Failure here must not break the
     // editor. The note still saves, the server just computes the level without a live preview.
