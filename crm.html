@@ -1701,7 +1701,10 @@
   window.cqOpenSuperbill=async function(pid, sbId){
     document.getElementById('claimOverlay')?.remove();
     await openFromBoard(pid);
-    let bj=null; try{ bj=await postBilling({action:'list',patient_id:pid}); }catch(e){ bj=null; }
+    // The note list is loaded here too (as cqCodeNote does) rather than left to the chart's own load, so an IOP note's
+    // minutes and group size are in hand when the editor opens. A failed note load does not block opening.
+    const [bj,nj]=await Promise.all([postBilling({action:'list',patient_id:pid}).catch(()=>null), postChart({action:'list',patient_id:pid}).catch(()=>null)]);
+    if(nj&&nj.ok!==false&&Array.isArray(nj.notes)){ window.__chartNotes=nj.notes; window.__chartFeatures=nj.features||{}; }
     if(bj&&bj.ok!==false){ window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
     const bt=document.querySelector('#chartCard .chart-tab[data-ct="billing"]'); if(bt&&window.chartTab) window.chartTab('billing',bt);
     const sb=(window.__superbills||[]).find(x=>x.id===sbId);
@@ -6704,7 +6707,7 @@ HARD RULES:
     const rows=[...document.querySelectorAll('#iopDxRows .iop-dx')].map(r=>({ code:((r.querySelector('.iop-dx-code')||{}).value||'').trim().toUpperCase(), label:((r.querySelector('.iop-dx-label')||{}).value||'').trim() }));
     const msgs=[];
     const bad=rows.map(r=>r.code).filter(c=>c&&!IOP_ICD10_SHAPE.test(c));
-    if(bad.length) msgs.push('Check the code format: '+bad.join(', ')+'. Write an ICD-10 code with its dot, as in F33.1.');
+    if(bad.length) msgs.push('Check the code format: '+bad.join(', ')+'. Write ICD-10 codes as on a claim, as in F33.1 or I10 (a dot after the third character, when there are more).');
     const codes=rows.map(r=>r.code).filter(Boolean), dups=[...new Set(codes.filter((c,i)=>codes.indexOf(c)<i))];
     if(dups.length) msgs.push('Listed twice: '+dups.join(', ')+'. Remove the repeat before signing.');
     const noCode=rows.filter(r=>!r.code&&r.label).length;
@@ -7420,6 +7423,8 @@ HARD RULES:
       alert(cfIop?'There is no earlier signed IOP group session note to carry forward from.':'There is no earlier signed visit note to carry forward from. IOP group session notes only carry forward into IOP notes.');
       return;
     }
+    // Carry forward opens a new draft in place of this form. IOP entries typed here are not kept, so ask first.
+    if((iopHasEntry('noteIopBox')||iopHasEntry('noteIopDxBox'))&&!confirm('Carry forward starts a new draft from the last signed note. The IOP entries typed in this form are not kept. Continue?')) return;
     const body={ action:'create', patient_id:ctx.pid, encounter_type:cfType,
                  encounter_date:(document.getElementById('noteDate')||{}).value, seed_from_previous:true };
     try{
