@@ -7432,9 +7432,10 @@ HARD RULES:
       return;
     }
     // Carry forward opens a new draft in place of this form. What is typed here is not kept, so ask first: the IOP
-    // sections and diagnosis rows, and on an IOP form its Plan and Location too.
+    // sections and diagnosis rows, and on an IOP form its Plan, Location and any Subjective, Objective or Assessment text
+    // (in view there whenever it holds text; the InBody line put in on open is taken out in IOP mode).
     const cfTyped=id=>String((document.getElementById(id)||{}).value||'').trim()!=='';
-    if((iopHasEntry('noteIopBox')||iopHasEntry('noteIopDxBox')||(isIopMode()&&(cfTyped('notePlan')||cfTyped('noteLocation'))))&&!confirm('Carry forward starts a new draft from the last signed note. What is typed in this form is not kept. Continue?')) return;
+    if((iopHasEntry('noteIopBox')||iopHasEntry('noteIopDxBox')||(isIopMode()&&['notePlan','noteLocation','noteSubjective','noteObjective','noteAssessment'].some(cfTyped)))&&!confirm('Carry forward starts a new draft from the last signed note. What is typed in this form is not kept. Continue?')) return;
     const body={ action:'create', patient_id:ctx.pid, encounter_type:cfType,
                  encounter_date:(document.getElementById('noteDate')||{}).value, seed_from_previous:true };
     try{
@@ -7460,6 +7461,10 @@ HARD RULES:
       let noteId=ctx.noteId;
       if(noteId){ const r=await postChart({action:'update',note_id:noteId,...body}); if(r.ok===false) throw new Error(r.error||'save failed'); }
       else { const r=await postChart({action:'create',patient_id:ctx.pid,...body}); if(!r.ok) throw new Error(r.error||'create failed'); noteId=r.id; window.__noteCtx.noteId=noteId; }
+      // The editor stays open when signing is refused. What this save stored now counts as "at open" for the next save,
+      // so emptying the visit type, or switching away from IOP, sends what a reopened note would.
+      if(body.visit_type) window.__visitTypeAtOpen=true;
+      if(body.encounter_type==='iop_group') window.__iopHadAtOpen=true;
       if(sign){ const s=await postChart({action:'sign',note_id:noteId}); if(!s.ok) throw new Error(s.error||'sign failed'); }
       document.getElementById('noteOverlay')?.remove();
       await loadChartNotes(ctx.pid);
