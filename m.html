@@ -58,7 +58,7 @@
   .quiz-opt:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
 </style>
 <script src="/ga.js" defer></script>
-<script src="/handbook-render.js?v=20261206a"></script>
+<script src="/handbook-render.js?v=20261210a"></script>
 </head>
 <body class="min-h-screen">
 
@@ -692,7 +692,7 @@ async function openHandbook(){
       $('hbBody').innerHTML='<div class="text-rose-600 text-center p-6">Plan viewer failed to load. Check your connection and try again.</div>';
       return;
     }
-    $('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient||(DATA&&DATA.patient)||{}});
+    $('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient||(DATA&&DATA.patient)||{},audience:'patient',status:j.status,sections_ready:j.sections_ready||[]});
   }catch(e){
     $('hbBody').innerHTML='<div class="text-rose-600 text-center p-6">Could not load your plan. Try again in a moment.</div>';
   }
