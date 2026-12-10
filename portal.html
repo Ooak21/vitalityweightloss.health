@@ -255,8 +255,8 @@ window.openMyHandbook = async ()=>{
     const r=await fetch(CONVEX_URL.replace('.convex.cloud','.convex.site')+'/handbook-data',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify({})});
     const j=await r.json();
     if(!j.ok||!j.handbook){ document.getElementById('hbBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">Your Personal Transformation Plan will appear here once your care team generates it.</div>'; return; }
-    document.getElementById('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient});
-  }catch(e){ document.getElementById('hbBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+e.message+'</div>'; }
+    document.getElementById('hbBody').innerHTML=window.renderVbisHandbook(j.handbook,{patient:j.patient,audience:'patient',status:j.status,sections_ready:j.sections_ready||[]});
+  }catch(e){ document.getElementById('hbBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Could not load your plan. Try again in a moment.</div>'; }
 };
 let convex = null;
 
@@ -460,6 +460,7 @@ function reportHTML(ib){
 // serves both eras of plan data.
 function vbisToPortal(hb){
   if(!hb) return hb;
+  if(window.vbisNormalizeHandbook) hb=window.vbisNormalizeHandbook(hb);
   const n=hb.nutrition||{};
   if(!n.daily_targets && !n.week_one_meal_plan && !hb.timeline_projections) return hb; // already legacy-shaped
   const out=Object.assign({},hb);
@@ -1330,6 +1331,6 @@ try {
   }
 } catch (e) { console.warn('[video] card', e && e.message); }
 </script>
-<script src="handbook-render.js?v=20261206a"></script>
+<script src="handbook-render.js?v=20261210a"></script>
 </body>
 </html>

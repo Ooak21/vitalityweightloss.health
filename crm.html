@@ -598,8 +598,13 @@
   const convexHeaders = async () => ({ 'content-type':'application/json', 'authorization':`Bearer ${await convexAuth()}` });
 
   // VBIS handbook — view (shared renderer) + generate/push. Provider side.
+  // Staff see the plan in use, a run while it generates, or a held run, with the server's
+  // plain-language reasons. Print hands out the patient copy, and only for a plan that passed
+  // the check or that staff used after review.
   let __hbPollTimer = null;
   let __hbPollPid = null;
+  let __hbFollowId = null;
+  const __hbEsc=(s)=>(s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function __stopHbPoll(){ if(__hbPollTimer){ clearInterval(__hbPollTimer); __hbPollTimer=null; } __hbPollPid=null; }
   function __ensureHbOverlay(){
     let ov=document.getElementById('hbOverlay');
@@ -608,35 +613,138 @@
       ov.onclick=e=>{ if(e.target===ov){ __stopHbPoll(); ov.remove(); } };
       document.body.appendChild(ov);
     }
-    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Personal Transformation Plan</div><div class="flex items-center gap-2"><button onclick="window.__printEl(\'hbBody\',\'Personal Transformation Plan\')" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="__stopHbPoll();document.getElementById(\'hbOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="hbBody">Loading…</div></div>';
+    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Personal Transformation Plan</div><div class="flex items-center gap-2"><button type="button" id="hbPrintBtn" onclick="window.__printHandbook()" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="__stopHbPoll();document.getElementById(\'hbOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="hbStaff"></div><div id="hbBody">Loading…</div></div>';
     return ov;
+  }
+  function __hbViewOpts(j){
+    return { patient: j.patient, sections_ready: j.sections_ready || [], status: j.status, audience: 'staff', held: j.held === true };
   }
   function __renderHbPayload(j){
     const renderFn = window.renderVbisHandbookProgressive || window.renderVbisHandbook;
-    return renderFn(j.handbook || {}, { patient: j.patient, sections_ready: j.sections_ready || [], status: j.status });
+    return renderFn(j.handbook || {}, __hbViewOpts(j));
   }
+  // Server decides; an older backend without "printable" falls back to the renderer's check.
+  function __hbPrintable(j){
+    if (!j || !j.handbook || j.status === 'generating') return false;
+    if (typeof j.printable === 'boolean') return j.printable;
+    if (!window.vbisPlanReview) return false;
+    const review = window.vbisPlanReview(j.handbook, { status: j.status, audience: 'staff' });
+    return !review.applies || !!review.ready;
+  }
+  function __hbDate(ms){ try{ return new Date(ms).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); }catch(e){ return ''; } }
+  const __HB_STATE = {
+    generating:'Generating now. Sections appear below as they finish.',
+    stalled:'Did not finish. It stopped at the time limit.',
+    held:'Held. Every section generated, but the plan did not pass the check. It is not the patient\'s plan.',
+    partial:'Some sections could not be generated. It is not the patient\'s plan.',
+    complete:'Passed the check.'
+  };
+  function __hbReasonList(reasons){
+    const rs=(reasons||[]).filter(Boolean);
+    if(!rs.length) return '';
+    return '<ul class="hb-reasons mt-1.5 space-y-1 list-disc pl-5">'+rs.map(r=>'<li>'+__hbEsc(r)+'</li>').join('')+'</ul>';
+  }
+  function __hbStaffPanel(j, pid){
+    const pidA=__hbEsc(JSON.stringify(String(pid)));
+    const btn=(label, onclick, primary, id)=>'<button type="button"'+(id?' id="'+id+'"':'')+' onclick="'+onclick+'" class="h-9 px-3 rounded-full text-sm font-semibold '+(primary?'bg-[#0a6cf5] text-white':'bg-white border border-[#d6dbe3] text-[#16201d]')+'">'+label+'</button>';
+    const finished = j.status && j.status !== 'generating';
+    const reasons = j.hold_reasons || [];
+    let line;
+    if (!j.handbook && j.status !== 'generating') line = 'No plan is in use for this patient.';
+    else if (j.status === 'generating') line = __HB_STATE.generating;
+    else if (j.is_active && j.reviewed) line = 'In use. '+__hbEsc(j.reviewed.by||'Staff')+' used this plan after review on '+__hbEsc(__hbDate(j.reviewed.at))+'.';
+    else if (j.is_active && reasons.length) line = 'In use. The patient sees this plan. It does not pass today\'s check, so print is off until staff review it.';
+    else if (j.is_active) line = 'In use. The patient sees this plan.';
+    else line = __HB_STATE[j.status] || 'Not the patient\'s plan.';
+    const why = reasons.length ? '<div class="mt-2 text-sm"><b>'+(j.is_active?'What the check found:':'Why this plan was held:')+'</b>'+__hbReasonList(reasons)+'</div>' : '';
+    const la = j.latest_attempt;
+    let latest = '';
+    if (la && la.handbook_id && la.handbook_id !== j.handbook_id) {
+      const view = (la.status==='held'||la.status==='partial'||la.status==='complete') ? ' '+btn('View this attempt','window.__viewHbAttempt('+pidA+','+__hbEsc(JSON.stringify(la.handbook_id))+')',false,'hbViewAttempt') : '';
+      latest = '<div class="mt-3 pt-3 border-t border-[#eef0f4] text-sm"><b>Latest attempt</b> ('+__hbEsc(__hbDate(la.created_at))+'): '+__hbEsc(__HB_STATE[la.status]||la.status)+__hbReasonList(la.hold_reasons)+(view?'<div class="mt-2">'+view+'</div>':'')+'</div>';
+    }
+    const canUse = finished && j.handbook_id && reasons.length > 0 && !(j.is_active && j.reviewed);
+    const actions = [];
+    if (canUse) actions.push(btn('Use this plan after review','window.__useReviewedPlan('+pidA+','+__hbEsc(JSON.stringify(j.handbook_id))+',this)',true,'hbUseReviewed'));
+    if (j.status !== 'generating') actions.push(btn('Regenerate','window.genVbisHandbook('+pidA+',this)',!canUse,'hbRegenerate'));
+    if (finished && !j.is_active) actions.push(btn('Show the plan in use','window.__viewHbAttempt('+pidA+',null)',false,'hbShowInUse'));
+    const printNote = (finished && !__hbPrintable(j)) ? '<div class="mt-2 text-xs text-[#6b7280]">Print is off for this plan. It prints after staff use it after review, or after a new plan passes.</div>' : '';
+    const tone = (reasons.length && !(j.is_active && j.reviewed)) ? 'bg-amber-50 border-amber-200 text-amber-950' : 'bg-white border-[#e6e9ee] text-[#16201d]';
+    return '<div id="hbStaffPanel" class="rounded-2xl border p-4 mb-3 '+tone+'"><div class="text-[11px] uppercase tracking-wide font-semibold text-[#6b7280]">Staff only · not part of the handout</div><div id="hbStatusLine" class="mt-1 text-sm font-semibold">'+line+'</div>'+why+printNote+latest+(actions.length?'<div class="mt-3 flex flex-wrap gap-2">'+actions.join('')+'</div>':'')+'</div>';
+  }
+  function __hbShow(j, pid){
+    window.__hbSource = j;
+    const staff=document.getElementById('hbStaff'); const body=document.getElementById('hbBody'); if(!body) return;
+    if(staff) staff.innerHTML=__hbStaffPanel(j, pid);
+    const pb=document.getElementById('hbPrintBtn'); if(pb){ const ok=__hbPrintable(j); pb.setAttribute('aria-disabled', ok?'false':'true'); pb.style.opacity = ok?'1':'0.55'; }
+    body.innerHTML=__renderHbPayload(j);
+  }
+  // Print is the copy a patient can be handed: the client renderer, never staff notes.
+  window.__printHandbook = function(){
+    const j = window.__hbSource;
+    if (!j || typeof window.renderVbisHandbook !== 'function'){ alert('The plan is still loading.'); return; }
+    if (!__hbPrintable(j)){
+      alert('This plan is not ready to hand out. Read the reasons at the top, then use "Use this plan after review", or regenerate the plan.');
+      return;
+    }
+    const holder = document.createElement('div');
+    holder.id = 'hbPrintClient';
+    holder.style.display = 'none';
+    holder.innerHTML = window.renderVbisHandbook(j.handbook || {}, { patient: j.patient, audience: 'patient', status: j.status, generated_at: j.generated_at });
+    document.body.appendChild(holder);
+    window.__printEl('hbPrintClient', 'Personal Transformation Plan');
+    holder.remove();
+  };
   async function __pollHandbook(pid){
     const body=document.getElementById('hbBody'); if(!body) return;
     try{
-      const r=await fetch(CONVEX_URL+'/handbook-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({patient_id:pid})});
+      const req = __hbFollowId ? {patient_id:pid, handbook_id:__hbFollowId} : {patient_id:pid};
+      const r=await fetch(CONVEX_URL+'/handbook-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify(req)});
       const j=await r.json();
-      if(!j.ok){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+(j.error||'unknown')+'</div>'; __stopHbPoll(); return; }
+      if(!j.ok){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+__hbEsc(j.error||'unknown')+'</div>'; __stopHbPoll(); return; }
       if(!j.handbook && j.status!=='generating'){
+        window.__hbSource = j;
+        const staff=document.getElementById('hbStaff'); if(staff) staff.innerHTML = j.latest_attempt ? __hbStaffPanel(j, pid) : '';
         body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">No Personal Transformation Plan yet for this patient. Click “Generate Personal Transformation Plan” to start.</div>';
         __stopHbPoll(); return;
       }
-      body.innerHTML=__renderHbPayload(j);
+      // Follow a run while it generates, and stay on it when it finishes, held or not.
+      if(j.status==='generating' && j.handbook_id) __hbFollowId = j.handbook_id;
+      __hbShow(j, pid);
       if(j.status==='generating'){
         if(!__hbPollTimer){ __hbPollPid=pid; __hbPollTimer=setInterval(()=>{ if(__hbPollPid===pid) __pollHandbook(pid); }, 3000); }
       } else {
         __stopHbPoll();
       }
-    }catch(e){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+e.message+'</div>'; __stopHbPoll(); }
+    }catch(e){ body.innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+__hbEsc(e&&e.message)+'</div>'; __stopHbPoll(); }
   }
   window.openVbisHandbook = async function(pid){
+    window.__hbSource = null;
+    __hbFollowId = null;
     __ensureHbOverlay();
     __stopHbPoll();
     await __pollHandbook(pid);
+  };
+  window.__viewHbAttempt = async function(pid, handbookId){
+    __hbFollowId = handbookId || null;
+    __stopHbPoll();
+    await __pollHandbook(pid);
+  };
+  // Staff only (the server checks the role and writes the audit row).
+  window.__useReviewedPlan = async function(pid, handbookId, btn){
+    const j = window.__hbSource || {};
+    const rs = (j.hold_reasons||[]).slice(0,8).map(r=>'- '+r).join('\n');
+    const msg = 'Use this plan after review?\n\nThe check found:\n'+(rs||'- (no reasons recorded)')+'\n\nThis makes it the patient\'s plan in the app and allows printing. Your name and the time are recorded.';
+    if(!confirm(msg)) return;
+    if(btn) btn.disabled=true;
+    try{
+      const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'use_reviewed_plan',patient_id:pid,handbook_id:handbookId})});
+      const out=await r.json().catch(()=>({}));
+      if(!r.ok||!out.ok) throw new Error((out&&out.error)||('HTTP '+r.status));
+      __hbFollowId = handbookId;
+      await __pollHandbook(pid);
+    }catch(e){ alert('Could not use this plan: '+((e&&e.message)?e.message:'error')); }
+    finally{ if(btn) btn.disabled=false; }
   };
   window.genVbisHandbook = async function(pid, btn){
     const tog=document.getElementById('hbGlp1Toggle');
@@ -647,6 +755,8 @@
       const r=await fetch(CONVEX_URL+'/generate-handbook',{method:'POST',headers:await convexHeaders(),body:JSON.stringify(payload)});
       const j=await r.json();
       if(!j.ok){ alert('Failed: '+(j.error||'unknown')); return; }
+      __hbFollowId = null;
+      if(!document.getElementById('hbOverlay')) window.__hbSource = null;
       __ensureHbOverlay();
       __stopHbPoll();
       await __pollHandbook(pid);
@@ -1814,10 +1924,13 @@
   };
 
   // ---- Provider/staff PLAN viewer (the patient's generated meal + workout plan) ----
-  function renderPlanDoc(hb, patient, goal){
+  function renderPlanDoc(hb, patient, goal, reasons){
     // Self-contained escaper — never depends on an outer `esc` (this file has none).
-    const e=(s)=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const e=(s)=>(s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     if(!hb) return '<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">No plan yet for this patient. Click “Generate plan,” then re-open.</div>';
+    const notice = (reasons && reasons.length)
+      ? `<div class="hb-staff-only rounded-xl bg-amber-50 border border-amber-200 p-3 mb-4 text-sm text-amber-950"><b>Staff only.</b> This plan does not pass the check, so it does not print until staff use it after review:<ul class="mt-1 list-disc pl-5">${reasons.slice(0,10).map(r=>`<li>${e(r)}</li>`).join('')}</ul></div>`
+      : '';
     const n=hb.nutrition||{}, w=hb.workouts||{};
     const macro=(l,v)=>(v==null||v==='')?'':`<div class="bg-[#f7f8fa] border border-[#e6e9ee] rounded-xl p-3"><div class="text-[11px] text-[#6b7280]">${l}</div><div class="font-semibold text-lg">${e(v)}</div></div>`;
     const meals=(hb.meals||[]).map((d,i)=>`<details ${i===0?'open':''} class="rounded-xl border border-[#eef0f4] bg-[#fbfcfe] mb-2"><summary class="flex justify-between p-3 cursor-pointer"><span class="font-semibold">${e(d.day)}</span><span class="text-xs text-[#6b7280]">${e(d.kcal||'')} kcal</span></summary><div class="px-3 pb-3 space-y-2">${(d.items||[]).map(m=>`<div class="border-l-2 border-[#d6e6ff] pl-3"><div class="text-[11px] uppercase tracking-wide text-[#0a6cf5] font-semibold">${e(m.meal||'')}</div><div class="text-sm font-semibold">${e(m.name||'')} <span class="text-[#9aa0ab] font-normal">${m.kcal?'· '+e(m.kcal)+' kcal':''} ${m.protein?'· '+e(m.protein)+'g P':''}</span></div>${m.ingredients?`<div class="text-xs text-[#6b7280]">${e(m.ingredients)}</div>`:''}${m.instructions?`<div class="text-xs text-[#9aa0ab] italic">${e(m.instructions)}</div>`:''}</div>`).join('')}</div></details>`).join('');
@@ -1828,6 +1941,7 @@
     const sec=(t,body)=>body?`<div class="mb-5"><div class="text-xs font-semibold tracking-[.12em] text-[#0a6cf5] uppercase mb-2">${t}</div>${body}</div>`:'';
     return `<div class="bg-white rounded-2xl p-6">
       <div class="mb-4"><div class="font-display text-xl font-semibold">${e((patient&&((patient.first||'')+' '+(patient.last||'')).trim())||'Patient')} · Plan</div>${goal?`<div class="text-sm text-[#6b7280]">Goal weight: ${e(goal)} lb</div>`:''}</div>
+      ${notice}
       ${sec('Daily targets', `<div class="grid grid-cols-3 gap-2">${macro('Calories',n.calories)}${macro('Protein',(n.protein!=null?n.protein+'g':''))}${macro('Carbs',(n.carbs!=null?n.carbs+'g':''))}${macro('Fat',(n.fat!=null?n.fat+'g':''))}${macro('Fiber',(n.fiber!=null?n.fiber+'g':''))}${macro('Water',(n.water!=null?n.water+'oz':''))}</div>${(n.tags&&n.tags.length)?`<div class="text-xs text-[#6b7280] mt-2">Tailored for: ${n.tags.map(e).join(' · ')}</div>`:''}`)}
       ${sec('7-day meal plan', meals)}
       ${sec('Workout program'+(w.type?' · '+e(w.type):''), workouts)}
@@ -1836,16 +1950,41 @@
       ${sec('Smart swaps', subs?`<ul class="space-y-1">${subs}</ul>`:'')}
     </div>`;
   }
+  // Prints the plan the patient has, without staff notes, and only when it passed the check
+  // or staff used it after review. An older backend without "printable" uses the renderer's check.
+  function __planPrintable(j){
+    if (!j || !j.handbook) return false;
+    if (typeof j.printable === 'boolean') return j.printable;
+    if (!window.vbisPlanReview) return false;
+    const review = window.vbisPlanReview(j.handbook, { audience:'staff' });
+    return !review.applies || !!review.ready;
+  }
+  window.__printPatientPlan = function(){
+    const body = document.getElementById('planBody');
+    if (!body || !window.__planSource) { alert('The plan is still loading.'); return; }
+    if (!__planPrintable(window.__planSource)) { alert('This plan is not ready to hand out. It does not pass the check. Open the Transformation Plan to review it.'); return; }
+    const holder = document.createElement('div');
+    holder.id = 'planPrintClient';
+    holder.style.display = 'none';
+    holder.innerHTML = body.innerHTML;
+    holder.querySelectorAll('.hb-staff-only').forEach(function(n){ n.remove(); });
+    document.body.appendChild(holder);
+    window.__printEl('planPrintClient', 'Patient Plan');
+    holder.remove();
+  };
   window.openPlan = async function(pid){
+    window.__planSource = null;
     let ov=document.getElementById('planOverlay');
     if(!ov){ ov=document.createElement('div'); ov.id='planOverlay'; ov.className='fixed inset-0 z-[70] bg-black/40 overflow-y-auto'; ov.onclick=e=>{ if(e.target===ov) ov.remove(); }; document.body.appendChild(ov); }
-    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Patient Plan</div><div class="flex items-center gap-2"><button onclick="window.__printEl(\'planBody\',\'Patient Plan\')" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="document.getElementById(\'planOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="planBody">Loading…</div></div>';
+    ov.innerHTML='<div class="max-w-3xl mx-auto my-8 px-3"><div class="flex justify-between items-center mb-3"><div class="font-display font-semibold text-lg text-white">Patient Plan</div><div class="flex items-center gap-2"><button type="button" onclick="window.__printPatientPlan()" class="px-3 h-9 rounded-full bg-white text-sm font-semibold text-[#16201d]">🖨 Print</button><button onclick="document.getElementById(\'planOverlay\').remove()" class="w-9 h-9 rounded-full bg-white text-2xl leading-none text-[#16201d]">×</button></div></div><div id="planBody">Loading…</div></div>';
     try{
       const r=await fetch(CONVEX_URL+'/plan-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({patient_id:pid})});
       const j=await r.json();
       if(!j.ok||!j.handbook){ document.getElementById('planBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-[#6b7280]">No plan yet for this patient. Click “Generate plan,” then re-open.</div>'; return; }
-      document.getElementById('planBody').innerHTML=renderPlanDoc(j.handbook,j.patient,j.goal_weight);
-    }catch(e){ document.getElementById('planBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+e.message+'</div>'; }
+      window.__planSource = j;
+      const reasons = Array.isArray(j.hold_reasons) ? (j.reviewed_at ? [] : j.hold_reasons) : [];
+      document.getElementById('planBody').innerHTML=renderPlanDoc(j.handbook,j.patient,j.goal_weight,reasons);
+    }catch(e){ const m=(e&&e.message)?String(e.message):'error'; document.getElementById('planBody').innerHTML='<div class="bg-white rounded-2xl p-8 text-center text-rose-600">Error: '+m.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</div>'; }
   };
 
   const CLINIC = { name:"Vitality Weight Loss", addr:"6140 Brent Thurman Way, Suite 100, Las Vegas, NV 89148", phone:"(702) 602-5002" };
@@ -8569,7 +8708,7 @@ HARD RULES:
   }
 </script>
 <script src="assets/qrcode.min.js"></script>
-<script src="handbook-render.js?v=20261206a"></script>
+<script src="handbook-render.js?v=20261210a"></script>
 <!-- ===================== 3D BODY COMPOSITION MAP =====================
   Same stack as the IBS neuro scanner (three@0.128 + GLTFLoader + OrbitControls).
   A neutral translucent figure (procedural by default) carries a data layer of
