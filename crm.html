@@ -6654,7 +6654,7 @@ HARD RULES:
   const iopTa=(id,label,key,rows)=>`<div>${iopLabel(label)}<textarea id="${id}" rows="${rows||3}" class="field w-full resize-y" placeholder="${esc(IOP_GUIDE[key])}"></textarea></div>`;
   function noteIopFields(){
     return `<div id="noteIopBox" class="hidden space-y-3">
-      <div id="iopStdNote" class="hidden text-[11px] text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2">This note also has entries in the standard sections shown below. They save and print with the IOP note. Clear them there if they do not belong.</div>
+      <div id="iopStdNote" class="hidden text-[11px] text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2">This note also has entries in standard sections, which stay on this form. They save and print with the IOP note. Clear them if they do not belong.</div>
       <div id="iopKeptNote" class="hidden text-[11px] text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2">This note is no longer an IOP group session, but its IOP sections still hold entries. They save and print with the note. Clear them if they do not belong.</div>
       <div id="iopIntro" class="text-[11px] text-[#6b7280]">IOP group session. One note per patient. Every section is needed before signing.</div>
       <div>${iopLabel('Session name')}<input id="iopSessionName" class="field w-full" placeholder="${esc(IOP_GUIDE.session_name)}"></div>
@@ -6726,7 +6726,8 @@ HARD RULES:
     window.iopDxCheck();
   };
   window.iopTimeCheck=function(){
-    const n=id=>{ const v=parseInt((document.getElementById(id)||{}).value,10); return isNaN(v)?0:v; };
+    // Read the way the save reads them (Number), so the warning and the stored minutes agree.
+    const n=id=>{ const v=Number(((document.getElementById(id)||{}).value||'').trim()); return Number.isFinite(v)?v:0; };
     const t=n('iopTimeTotal'), parts=n('iopTimeDirect')+n('iopTimeIndep');
     const w=document.getElementById('iopTimeWarn'); if(!w) return;
     const bad=t>0&&parts>t;
@@ -6822,7 +6823,8 @@ HARD RULES:
       ['Plan',n&&n.plan],['Patient diagnosis',dx]];
   }
   /** Everything else a note can hold, as [heading, text] pairs (callers escape), so nothing stored on an IOP note is
-   *  hidden when it is read or printed: whatever was typed before the type changed, a carried location, roomed vitals. */
+   *  hidden when it is read or printed: whatever was typed before the type changed, a carried location. Stored vitals
+   *  are in noteVitalsText (the print shows them in its header, the read view as a Vitals section). */
   function noteOtherSections(n){
     const sysLabel=k=>(BODY_SYSTEMS.find(s=>s[0]===k)||[,k])[1];
     const ros=(()=>{ if(!n.ros) return '';
@@ -6839,6 +6841,10 @@ HARD RULES:
       ['Review of systems',ros],['Physical examination',pe],['Medication reconciliation',mr],['Data reviewed',n.data_reviewed],
       ['Assessment',n.assessment],['Medical decision making',n.mdm&&n.mdm.rationale],['Orders',ord],['Patient education',n.patient_education],['Preventive services',n.preventive],
       ['Follow-up',n.followup],['Location',n.service_location]];
+  }
+  /** A note's stored vitals as one plain line (callers escape), the way the note print shows them. */
+  function noteVitalsText(n){
+    return (n&&n.vitals&&typeof n.vitals==='object'&&!Array.isArray(n.vitals))?Object.entries(n.vitals).filter(([k,val])=>val!=null&&val!=='').map(([k,val])=>k.replace(/_/g,' ')+': '+String(val)).join(' · '):'';
   }
   async function postChart(payload){
     const r = await fetch(CONVEX_URL+'/chart-notes',{ method:'POST', headers:await convexHeaders(), body:JSON.stringify(payload) });
@@ -6919,7 +6925,7 @@ HARD RULES:
     const typeLabel=(typeof NOTE_TYPE_LABELS!=='undefined'&&NOTE_TYPE_LABELS[n.encounter_type])||'Clinical note';
     const signed=n.status==='signed';
     const dx=(n.diagnoses||[]).map(d=>esc((d.code?d.code+' ':'')+(d.label||''))).join(' · ');
-    const vit=(n.vitals&&typeof n.vitals==='object'&&!Array.isArray(n.vitals))?Object.entries(n.vitals).filter(([k,val])=>val!=null&&val!=='').map(([k,val])=>esc(k.replace(/_/g,' '))+': '+esc(String(val))).join(' · '):'';
+    const vit=esc(noteVitalsText(n));
     const addenda=(n.addenda||[]).map(a=>'<div style="margin-top:8px;font-size:13px"><b>Addendum</b> ('+esc(a.author||'')+(a.at?' · '+new Date(a.at).toLocaleString('en-US'):'')+'): '+esc(a.text||'')+'</div>').join('');
     const sig=signed?('Electronically signed by '+esc(n.signed_by||n.author||'')+(n.signed_at?' on '+new Date(n.signed_at).toLocaleString('en-US'):'')):'DRAFT - not yet signed. Not valid for billing until signed.';
     const sec=(h,b)=> (b&&String(b).trim())?('<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#0a6cf5;margin:16px 0 3px">'+h+'</h3><div style="white-space:pre-wrap;line-height:1.5;font-size:14px">'+esc(b)+'</div>'):'';
@@ -7336,7 +7342,7 @@ HARD RULES:
 
   function soapReadonly(n){
     const blk=(label,val)=>val?`<div><div class="text-[11px] font-semibold uppercase tracking-wide text-[#6b7280] mb-1">${label}</div><div class="text-sm text-[#16201d] whitespace-pre-wrap">${esc(val)}</div></div>`:'';
-    if(n&&n.encounter_type==='iop_group') return iopSections(n).concat(noteOtherSections(n)).map(([l,v])=>blk(l,v)).join('');
+    if(n&&n.encounter_type==='iop_group') return iopSections(n).concat(noteOtherSections(n),[['Vitals',noteVitalsText(n)]]).map(([l,v])=>blk(l,v)).join('');
     const sysLabel=k=>(BODY_SYSTEMS.find(s=>s[0]===k)||[,k])[1];
     const rosBlk=(()=>{ if(!n.ros||!(n.ros.systems||[]).length&&!n.ros.comment) return '';
       const pos=(n.ros.systems||[]).filter(s=>s.status==='pos'), neg=(n.ros.systems||[]).filter(s=>s.status==='neg');
@@ -7408,7 +7414,13 @@ HARD RULES:
   /** Seed a NEW draft from the last signed note. The server owns which fields are eligible. */
   window.carryForwardNote = async function(){
     const ctx=window.__noteCtx||{}; if(ctx.noteId){ alert('This draft already exists. Carry forward only seeds a new note.'); return; }
-    const body={ action:'create', patient_id:ctx.pid, encounter_type:(document.getElementById('noteType')||{}).value||'follow_up',
+    // The server seeds from the last signed note of the same kind (IOP from IOP, every other type from the rest).
+    const cfType=(document.getElementById('noteType')||{}).value||'follow_up', cfIop=cfType==='iop_group';
+    if(!(window.__chartNotes||[]).some(x=>x.status==='signed'&&(x.encounter_type==='iop_group')===cfIop)){
+      alert(cfIop?'There is no earlier signed IOP group session note to carry forward from.':'There is no earlier signed visit note to carry forward from. IOP group session notes only carry forward into IOP notes.');
+      return;
+    }
+    const body={ action:'create', patient_id:ctx.pid, encounter_type:cfType,
                  encounter_date:(document.getElementById('noteDate')||{}).value, seed_from_previous:true };
     try{
       const r=await postChart(body); if(!r.ok) throw new Error(r.error||'could not carry forward');
