@@ -7472,7 +7472,8 @@ HARD RULES:
         if(body.encounter_type==='iop_group') window.__iopHadAtOpen=true;
       }
       if(sign){ const s=await postChart({action:'sign',note_id:noteId}); if(!s.ok) throw new Error(s.error||'sign failed'); }
-      document.getElementById('noteOverlay')?.remove();
+      // Close only this save's editor: one opened while the save was on its way keeps what is typed in it.
+      if(window.__noteCtx===ctx) document.getElementById('noteOverlay')?.remove();
       await loadChartNotes(ctx.pid);
     }catch(e){ alert('Could not save the note: '+e.message); if(btn){ btn.disabled=false; btn.textContent=o; } }
   };
