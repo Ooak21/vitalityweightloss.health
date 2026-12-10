@@ -6771,8 +6771,13 @@ HARD RULES:
     // Empty standard parts are hidden in IOP mode. A part that holds an entry stays in view: it saves and prints with
     // the note, so the provider has to be able to see it before signing. The E/M level picks are not counted: an IOP
     // note keeps no E/M level (the server drops them).
+    // The level picks, minutes and CPT badge are hidden on an IOP note, and only the rationale is kept. When the note
+    // held picks or minutes, the E/M part stays in view with one line saying so (not counted as an entry that saves).
+    const sel=window.__mdmSel||{};
+    const mdmDrop=on&&['problems','data','risk','total_time_min'].some(k=>sel[k]!=null&&String(sel[k]).trim()!=='');
+    show('mdmBox',!on); show('mdmHint',!on); show('mdmIopNote',mdmDrop);
     let kept=0;
-    ['noteSubjectiveWrap','noteObjectiveWrap','noteAssessmentWrap','noteEmWrap','noteVisitTypeWrap','noteMedRecWrap'].forEach(id=>{ const vis=!on||iopHasEntry(id,'#mdmBox select, #mdmTime'); if(on&&vis) kept++; show(id,vis); });
+    ['noteSubjectiveWrap','noteObjectiveWrap','noteAssessmentWrap','noteEmWrap','noteVisitTypeWrap','noteMedRecWrap'].forEach(id=>{ const has=iopHasEntry(id,'#mdmBox select, #mdmTime'); if(on&&has) kept++; show(id,!on||has||(id==='noteEmWrap'&&mdmDrop)); });
     show('noteTplBtn',!on);
     show('iopStdNote',on&&kept>0);
     const plan=document.getElementById('notePlan'); if(plan) plan.placeholder=on?IOP_GUIDE.plan:'Medication/dose, counseling, labs, follow-up…';
@@ -7220,7 +7225,8 @@ HARD RULES:
   const MDM_CPT={ new:['99202','99203','99204','99205'], established:['99212','99213','99214','99215'] };
   function mdmEditor(){
     return `<div id="mdmBox" class="space-y-3"><div class="text-xs text-[#9aa0ab]">Loading the AMA decision-making table…</div></div>
-      ${emTa('mdmRationale','Rationale (your own words)','e.g. Two stable chronic illnesses addressed; labs ordered; prescription drug management initiated.',2)}`;
+      ${emTa('mdmRationale','Rationale (your own words)','e.g. Two stable chronic illnesses addressed; labs ordered; prescription drug management initiated.',2)}
+      <div id="mdmIopNote" class="hidden text-[11px] text-[#6b7280]">Decision-making levels and total time are not used on IOP notes. Only the rationale is kept.</div>`;
   }
   async function loadMdmSchema(){
     if(__mdmSchema) return __mdmSchema;
@@ -7277,7 +7283,7 @@ HARD RULES:
     + emSection('Review of systems', rosGrid(), false, 'not addressed by default')
     + emSection('Physical examination', examGrid(), false)
     + emSection('Data reviewed', emTa('noteDataReviewed','Diagnostic data reviewed','Prior notes, labs, imaging, outside records, specialist reports…',3), false)
-    + emSection('Medical decision making', mdmEditor(), true, 'sets the billable level')
+    + emSection('Medical decision making', mdmEditor(), true, '<span id="mdmHint">sets the billable level</span>')
     + emSection('Orders', ordersEditor(), false)
     + emSection('Education, prevention &amp; follow-up',
         emTa('notePatientEducation','Patient education','Counseling performed, materials provided…',2)
@@ -7313,7 +7319,9 @@ HARD RULES:
     const sel=window.__mdmSel||{};
     const timeNum=parseInt(sel.total_time_min,10);
     return {
-      visit_type: val('noteVisitType')||undefined,
+      // On an IOP note the visit-type box stays in view while it holds a value (syncIopMode). Emptying it sends '' so the
+      // server clears it, on an IOP note or one switched away from IOP; otherwise the chart packet would still print it.
+      visit_type: val('noteVisitType')||(((isIopMode()||window.__iopHadAtOpen)&&window.__visitTypeAtOpen)?'':undefined),
       service_location: val('noteLocation'),
       chief_complaint: val('noteChiefComplaint'),
       hpi: val('noteHpi'),
@@ -7408,7 +7416,7 @@ HARD RULES:
     if(note){ set('noteSubjective',note.subjective); set('noteObjective',note.objective); set('noteAssessment',note.assessment); set('notePlan',note.plan); fillEmFields(note); fillIopFields(note); }
     if(note && note.transcript){ const sec=document.getElementById('noteTranscriptSec'), box=document.getElementById('noteTranscriptBox'); if(sec&&box){ box.textContent=note.transcript; sec.classList.remove('hidden'); } }
     else if(patient.inbody && patient.inbody.weight_lb!=null && !(note && note.encounter_type==='iop_group')){ const pre=`Weight: ${patient.inbody.weight_lb} lb (InBody ${fmtDate(patient.inbody.test_date)})\n`; set('noteObjective', pre); window.__noteCtx.objPrefill=pre; }
-    window.__iopTouched=false; window.__iopDxDirty=false; window.__iopHadAtOpen=!!(note&&(note.iop||note.encounter_type==='iop_group'));
+    window.__iopTouched=false; window.__iopDxDirty=false; window.__iopHadAtOpen=!!(note&&(note.iop||note.encounter_type==='iop_group')); window.__visitTypeAtOpen=!!(note&&note.visit_type);
     window.syncIopMode();
     // MDM table is fetched once per session, then the badge paints. Failure here must not break the
     // editor. The note still saves, the server just computes the level without a live preview.
@@ -7423,8 +7431,10 @@ HARD RULES:
       alert(cfIop?'There is no earlier signed IOP group session note to carry forward from.':'There is no earlier signed visit note to carry forward from. IOP group session notes only carry forward into IOP notes.');
       return;
     }
-    // Carry forward opens a new draft in place of this form. IOP entries typed here are not kept, so ask first.
-    if((iopHasEntry('noteIopBox')||iopHasEntry('noteIopDxBox'))&&!confirm('Carry forward starts a new draft from the last signed note. The IOP entries typed in this form are not kept. Continue?')) return;
+    // Carry forward opens a new draft in place of this form. What is typed here is not kept, so ask first: the IOP
+    // sections and diagnosis rows, and on an IOP form its Plan and Location too.
+    const cfTyped=id=>String((document.getElementById(id)||{}).value||'').trim()!=='';
+    if((iopHasEntry('noteIopBox')||iopHasEntry('noteIopDxBox')||(isIopMode()&&(cfTyped('notePlan')||cfTyped('noteLocation'))))&&!confirm('Carry forward starts a new draft from the last signed note. What is typed in this form is not kept. Continue?')) return;
     const body={ action:'create', patient_id:ctx.pid, encounter_type:cfType,
                  encounter_date:(document.getElementById('noteDate')||{}).value, seed_from_previous:true };
     try{
