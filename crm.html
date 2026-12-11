@@ -7473,8 +7473,9 @@ HARD RULES:
       }
       if(sign){ const s=await postChart({action:'sign',note_id:noteId}); if(!s.ok) throw new Error(s.error||'sign failed'); }
       // Close only this save's editor and reload its own note list: an editor opened while the save was on its way, maybe
-      // for another client, keeps what is typed in it and the list behind it.
-      if(window.__noteCtx===ctx){ document.getElementById('noteOverlay')?.remove(); await loadChartNotes(ctx.pid); }
+      // for another client, keeps what is typed in it and the list behind it. The list reloads only while this client's
+      // chart is the one open, so a save that lands after another client was opened never fills their panel.
+      if(window.__noteCtx===ctx){ document.getElementById('noteOverlay')?.remove(); if(selId===ctx.pid) await loadChartNotes(ctx.pid); }
     }catch(e){ alert('Could not save the note: '+e.message); if(btn){ btn.disabled=false; btn.textContent=o; } }
   };
   window.signNote = async function(noteId){
