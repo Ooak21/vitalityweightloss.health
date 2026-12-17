@@ -1612,6 +1612,7 @@
     await openFromBoard(pid);
     try{
       const [nj,bj]=await Promise.all([postChart({action:'list',patient_id:pid}), postBilling({action:'list',patient_id:pid})]);
+      if(selId!==pid) return; // another chart opened while this loaded: never open this patient's coding window there
       window.__chartNotes=(nj&&nj.notes)||[];
       if(bj&&bj.ok!==false){ window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
     }catch(e){ alert('Could not open that note to code it: '+((e&&e.message)||'error')); return; }
@@ -1704,6 +1705,7 @@
     // The note list is loaded here too (as cqCodeNote does) rather than left to the chart's own load, so an IOP note's
     // minutes and group size are in hand when the editor opens. A failed note load does not block opening.
     const [bj,nj]=await Promise.all([postBilling({action:'list',patient_id:pid}).catch(()=>null), postChart({action:'list',patient_id:pid}).catch(()=>null)]);
+    if(selId!==pid) return; // another chart opened while this loaded: never open this patient's coded visit there
     if(nj&&nj.ok!==false&&Array.isArray(nj.notes)){ window.__chartNotes=nj.notes; window.__chartFeatures=nj.features||{}; }
     if(bj&&bj.ok!==false){ window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
     const bt=document.querySelector('#chartCard .chart-tab[data-ct="billing"]'); if(bt&&window.chartTab) window.chartTab('billing',bt);
@@ -2093,6 +2095,11 @@
     return abs+(r?' ('+r+')':'');
   };
   let filter='all', selId=null;
+  // Chart loaders (Grok review 12/17): an answer is painted only if it is the newest load of its kind AND its patient is
+  // still on screen. Patient A, then B, then A again: A's first, slower answer is dropped instead of painting over the newer one.
+  const __loadGen={};
+  function loadTurn(key){ return (__loadGen[key]=(__loadGen[key]||0)+1); }
+  function staleLoad(key,turn,pid){ return turn!==__loadGen[key] || pid!==selId; }
 
   // InBody scoring bar: zones (healthy/caution/high) with the patient's marker
   function ibBar(label, val, min, max, zones, unit){
@@ -3135,7 +3142,9 @@
     const p = patients.find(x=>x.id===pid) || {};
     const nm = `${p.first||''} ${p.last||''}`.trim() || 'Patient';
     let ov = document.getElementById('msgOverlay');
+    const turn = loadTurn('messages');
     if(!ov){ ov=document.createElement('div'); ov.id='msgOverlay'; ov.className='fixed inset-0 z-[70] bg-black/40'; ov.onclick=e=>{ if(e.target===ov) ov.remove(); }; document.body.appendChild(ov); }
+    ov.dataset.pid = pid;
     ov.innerHTML = `<div class="absolute right-0 top-0 h-full w-full max-w-md bg-white shadow-2xl flex flex-col">
       <div class="flex items-center justify-between p-4 border-b border-[#e6e9ee]">
         <div><div class="font-display text-lg font-semibold">Messages</div><div class="text-xs text-[#6b7280]">${esc(nm)} · secure portal inbox</div></div>
@@ -3154,6 +3163,7 @@
       try{
         const r = await fetch(CONVEX_URL+'/messages',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'thread',patient_id:pid})});
         const j = await r.json();
+        if(turn!==__loadGen.messages || !ov.isConnected || ov.dataset.pid!==pid) return; // another patient's messages opened meanwhile
         const box = document.getElementById('msgDrawerThread'); if(!box) return;
         const list = (j&&j.messages)||[];
         box.innerHTML = list.length ? list.map(m=>{
@@ -3162,9 +3172,10 @@
           return `<div class="flex ${staff?'justify-end':'justify-start'}"><div class="max-w-[80%] rounded-2xl px-3.5 py-2 ${staff?'bg-[#0a6cf5] text-white rounded-br-sm':'bg-[#f1f3f7] text-[#16201d] rounded-bl-sm'}"><div class="text-sm whitespace-pre-wrap break-words">${esc(m.body)}</div><div class="text-[10px] ${staff?'text-white/70':'text-[#9aa0ab]'} mt-0.5">${staff?esc(m.author||'care team'):esc(p.first||'Patient')} · ${when}</div></div></div>`;
         }).join('') : '<div class="text-sm text-[#9aa0ab] text-center py-8">No messages yet. Start the conversation below.</div>';
         box.scrollTop = box.scrollHeight;
-      }catch(e){ const box=document.getElementById('msgDrawerThread'); if(box) box.innerHTML='<div class="text-sm text-[#be123c] text-center py-8">Could not load messages.</div>'; }
+      }catch(e){ if(turn!==__loadGen.messages || !ov.isConnected || ov.dataset.pid!==pid) return; const box=document.getElementById('msgDrawerThread'); if(box) box.innerHTML='<div class="text-sm text-[#be123c] text-center py-8">Could not load messages.</div>'; }
     };
     await loadThread();
+    if(turn!==__loadGen.messages || !ov.isConnected || ov.dataset.pid!==pid) return; // never bind this patient's Send to another patient's drawer
     // opening the thread marks patient messages read by staff; refresh the board so the badge clears
     try{ const pp=patients.find(x=>x.id===pid); if(pp) pp.unread_msgs=0; }catch(_){}
     const send=document.getElementById('msgDrawerSend'), inp=document.getElementById('msgDrawerInput');
@@ -4186,12 +4197,12 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   }
   async function loadPatientEmails(p){
     if(!p||!p.email){ window.__crmEmails=[]; if(window.__actFilter==='email'){ const f=document.getElementById('actFeed'); if(f) f.innerHTML=renderEmailFeed([]); } return; }
-    let emails=[];
+    let emails=[]; const turn=loadTurn('emails');
     try{
       const r=await fetch(CONVEX_URL+'/patient-emails',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({email:p.email})});
       const j=await r.json(); emails = (j&&j.ok&&j.emails)?j.emails:[];
     }catch(e){ console.warn('loadPatientEmails',e); }
-    if(p.id!==selId) return; // another chart opened while this loaded
+    if(staleLoad('emails',turn,p.id)) return; // another chart opened, or a newer load started, while this loaded
     window.__crmEmails = emails;
     if(window.__actFilter==='email'){ const f=document.getElementById('actFeed'); if(f) f.innerHTML=renderEmailFeed(window.__crmEmails); }
   }
@@ -4213,13 +4224,13 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     </div>`;
   }
   async function loadPatientTasks(pid){
-    let tasks=[];
+    let tasks=[]; const turn=loadTurn('tasks');
     try{
       const r = await fetch(CONVEX_URL+'/patient-tasks',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({patient_id:pid})});
       const j = await r.json();
       tasks = (j&&j.ok&&j.tasks)?j.tasks:[];
     }catch(e){ console.warn('loadPatientTasks',e); }
-    if(pid!==selId) return; // another chart opened while this loaded
+    if(staleLoad('tasks',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     window.__crmTasks = tasks;
     const open = tasks.filter(t=>t.status!=='done');
     // task-tab count
@@ -4407,6 +4418,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     return {points,ptsToday,streak,week,lost:Math.max(0,Math.round(lost*10)/10),badges,earned:badges.filter(b=>b.earned).length};
   }
   async function renderPortalView(p){
+    const turn=loadTurn('portal');
     $('#detailMain').innerHTML = `
       <div class="p-6 max-w-3xl mx-auto">
         <div class="rounded-xl bg-[#eef4ff] border border-[#cfe0ff] px-4 py-2.5 mb-5 text-xs text-[#0a52c0] flex items-center gap-2"><span>👁</span> Read-only patient-portal view · for in-visit review. The patient does not need to sign in.</div>
@@ -4415,7 +4427,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try{
       const r = await fetch(CONVEX_URL+'/portal-view',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({patient_id:p.id})});
       const j = await r.json();
-      if(p.id!==selId) return; // another chart opened while this loaded
+      if(staleLoad('portal',turn,p.id)) return; // another chart opened, or a newer load started, while this loaded
       const body = document.getElementById('portalBody'); if(!body) return;
       if(!j.ok){ body.innerHTML = `<div class="text-sm text-[#be123c] py-8 text-center">${esc(j.error||'Could not load portal.')}</div>`; return; }
       const pt = j.patient||{}, na = j.nextAppt, ib = (j.inbody&&j.inbody.length)?j.inbody[j.inbody.length-1]:null, plan = j.plan, logs = j.logs||[];
@@ -4497,18 +4509,19 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
       </div>`;
       renderThriveQr(p.id);
       renderTrainerTasks(p.id);
-    }catch(e){ console.warn('renderPortalView',e); const body=document.getElementById('portalBody'); if(body) body.innerHTML='<div class="text-sm text-[#be123c] py-8 text-center">Could not load portal.</div>'; }
+    }catch(e){ if(staleLoad('portal',turn,p.id)) return; console.warn('renderPortalView',e); const body=document.getElementById('portalBody'); if(body) body.innerHTML='<div class="text-sm text-[#be123c] py-8 text-center">Could not load portal.</div>'; }
   }
   // Assign / list / archive trainer tasks for this patient (POST /trainer-tasks, staff-gated).
   async function renderTrainerTasks(pid){
     const tplBox=document.getElementById('ttTemplates'), listBox=document.getElementById('ttList'), msg=document.getElementById('ttMsg');
     const title=document.getElementById('ttTitle'), rec=document.getElementById('ttRec'), detail=document.getElementById('ttDetail'), btn=document.getElementById('ttAssign');
     if(!tplBox||!btn) return;
+    const turn=loadTurn('trainer');
     const ttPost=async(payload)=>{ const r=await fetch(CONVEX_URL+'/trainer-tasks',{method:'POST',headers:await convexHeaders(),body:JSON.stringify(payload)}); return await r.json(); };
     try{ const t=await ttPost({action:'templates'}); (t.templates||[]).forEach(tp=>{ const b=document.createElement('button'); b.className='px-2.5 py-1 rounded-full border border-[#e6e9ee] bg-[#f7f8fa] text-xs hover:border-[#0a6cf5]'; b.textContent=tp.title; b.onclick=()=>{ title.value=tp.title; detail.value=tp.detail||''; rec.value=tp.recurrence||'once'; title.dataset.tpl=tp.key; }; tplBox.appendChild(b); }); }catch(e){}
-    const loadList=async()=>{ try{ const j=await ttPost({action:'list',patient_id:pid}); if(pid!==selId) return; const arr=j.tasks||[]; listBox.innerHTML=arr.length?arr.map(t=>`<div class="flex items-center justify-between gap-2 text-sm py-1 border-b border-[#f1f3f7] last:border-0"><span>${esc(t.title)} <span class="text-[11px] text-[#9aa0ab]">${t.recurrence!=='once'?esc(t.recurrence)+' · ':''}${t.done?'done ✓':'pending'}</span></span><button data-arch="${t.id}" class="ttArch text-[11px] text-[#be123c] hover:underline">remove</button></div>`).join(''):'<div class="text-xs text-[#9aa0ab]">No tasks assigned yet.</div>'; listBox.querySelectorAll('.ttArch').forEach(a=>{ a.onclick=async()=>{ await ttPost({action:'archive',task_id:a.dataset.arch}); loadList(); }; }); }catch(e){} };
+    const loadList=async()=>{ try{ const j=await ttPost({action:'list',patient_id:pid}); if(staleLoad('trainer',turn,pid)) return; const arr=j.tasks||[]; listBox.innerHTML=arr.length?arr.map(t=>`<div class="flex items-center justify-between gap-2 text-sm py-1 border-b border-[#f1f3f7] last:border-0"><span>${esc(t.title)} <span class="text-[11px] text-[#9aa0ab]">${t.recurrence!=='once'?esc(t.recurrence)+' · ':''}${t.done?'done ✓':'pending'}</span></span><button data-arch="${t.id}" class="ttArch text-[11px] text-[#be123c] hover:underline">remove</button></div>`).join(''):'<div class="text-xs text-[#9aa0ab]">No tasks assigned yet.</div>'; listBox.querySelectorAll('.ttArch').forEach(a=>{ a.onclick=async()=>{ await ttPost({action:'archive',task_id:a.dataset.arch}); loadList(); }; }); }catch(e){} };
     await loadList();
-    if(pid!==selId) return; // another chart opened while this loaded: never bind this patient's Assign to another's screen
+    if(staleLoad('trainer',turn,pid)) return; // never bind this patient's Assign to another's screen
     btn.onclick=async()=>{ const tt=(title.value||'').trim(); if(!tt){ msg.textContent='Enter or pick a task title.'; return; } btn.disabled=true; btn.textContent='Assigning…'; try{ const r=await ttPost({action:'assign',patient_id:pid,title:tt,detail:(detail.value||'').trim()||undefined,recurrence:rec.value,template_key:title.dataset.tpl||undefined}); if(r&&r.ok){ msg.textContent='Assigned ✓ Patient notified in-app and by email.'; title.value=''; detail.value=''; delete title.dataset.tpl; loadList(); } else { msg.textContent='Could not assign. '+((r&&r.error)||''); } }catch(e){ msg.textContent='Could not assign.'; } btn.disabled=false; btn.textContent='Assign'; };
   }
   // Fetch a signed URL for the patient's original InBody PDF and open it. Previously this was an
@@ -4536,17 +4549,18 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   // grants portal access, so it is NEVER sent to a 3rd-party QR service — QRCode renders it locally).
   async function renderThriveQr(pid){
     const box=document.getElementById('thriveQr'); if(!box) return;
+    const turn=loadTurn('thrive');
     try{
       const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'thrive_token',patient_id:pid})});
       const j=await r.json();
-      if(pid!==selId) return; // another chart opened while this loaded: never show one patient's app link on another's screen
+      if(staleLoad('thrive',turn,pid)) return; // never show one patient's app link on another's screen, or an older link
       if(!j||!j.ok||!j.token){ box.innerHTML='<div class="text-[11px] text-[#be123c] text-center px-1">QR unavailable</div>'; return; }
       const url='https://vitalityweightloss.health/m.html#t='+j.token;
       const link=document.getElementById('thriveLink'); if(link) link.href=url;
       box.innerHTML='';
       if(typeof QRCode==='undefined'){ box.innerHTML='<div class="text-[11px] text-[#9aa0ab] text-center px-1">Reload to load QR</div>'; return; }
       new QRCode(box,{text:url,width:130,height:130,colorDark:'#0b1220',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});
-    }catch(e){ if(pid===selId) box.innerHTML='<div class="text-[11px] text-[#be123c] text-center px-1">QR error</div>'; }
+    }catch(e){ if(!staleLoad('thrive',turn,pid)) box.innerHTML='<div class="text-[11px] text-[#be123c] text-center px-1">QR error</div>'; }
   }
 
   const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -4891,10 +4905,12 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   function doctorRow(pid,d){ return `<div class="flex items-start justify-between gap-3 px-4 py-3 border-b border-[#f1f3f7] last:border-0"><div class="min-w-0"><div class="text-sm font-medium text-[#16201d]">${esc(d.name)}${d.is_primary?'<span class="badge b-active ml-1">primary</span>':''}</div><div class="text-xs text-[#6b7280] mt-0.5">${[d.title,d.email,d.phone||d.cell].filter(Boolean).map(esc).join(' · ')||'no contact info'}</div></div><button onclick="editDoctor('${d.id}')" class="text-[#9aa0ab] hover:text-[#0a6cf5] text-xs shrink-0">edit</button></div>`; }
 
   async function renderPracticeView(pid){
+    const turn=loadTurn('practice');
     $('#detailMain').innerHTML = `<div class="p-6 max-w-3xl mx-auto"><div class="text-sm text-[#9aa0ab] py-10 text-center">Loading practice…</div></div>`;
     let j;
     try{ const r=await fetch(CONVEX_URL+'/referral-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'practice',practice_id:pid})}); j=await r.json(); }
-    catch(e){ $('#detailMain').innerHTML='<div class="p-6 text-[#be123c]">Could not load practice.</div>'; return; }
+    catch(e){ if(staleLoad('practice',turn,pid)||section!=='referrals') return; $('#detailMain').innerHTML='<div class="p-6 text-[#be123c]">Could not load practice.</div>'; return; }
+    if(staleLoad('practice',turn,pid)||section!=='referrals') return; // a patient chart or another practice opened while this loaded
     if(!j||!j.ok){ $('#detailMain').innerHTML=`<div class="p-6 text-[#be123c]">${esc((j&&j.error)||'Could not load')}</div>`; return; }
     const p=j.practice; window._curProviders=j.providers; window._curPractice=p;
     const touchBtn=(k,icon,label)=>`<button onclick="logTouch('${p.id}','${k}')" class="px-3 py-2.5 rounded-xl border border-[#e6e9ee] text-[#16201d] font-semibold text-sm hover:bg-[#f1f3f7]">${icon} ${label}</button>`;
@@ -5279,25 +5295,27 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   async function loadCheckpointNarrative(pid){
     const el=document.getElementById('wkNarrBox');
     if(!el) return;
+    const turn=loadTurn('narrative');
     try{
       const r=await fetch(`${CONVEX_URL}/crm-data`,{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'checkpoint_narrative',patient_id:pid})});
       const j=await r.json();
-      if(pid!==selId) return; // another chart opened while this loaded
+      if(staleLoad('narrative',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
       if(j&&j.ok&&j.narrative){
         const body=esc(j.narrative).replace(/\n\n+/g,'</p><p class="mt-2">');
         el.innerHTML=`<div class="text-[10px] font-semibold tracking-[.12em] text-[#0a6cf5] uppercase mb-1.5">AI clinical summary <span class="text-[9px] text-[#9aa0ab] font-normal normal-case tracking-normal">· generated by Claude</span></div><p>${body}</p>`;
       } else { const h=el.querySelector('span.whitespace-nowrap'); if(h) h.remove(); }
-    }catch(e){ if(pid!==selId) return; const h=el.querySelector('span.whitespace-nowrap'); if(h) h.remove(); }
+    }catch(e){ if(staleLoad('narrative',turn,pid)) return; const h=el.querySelector('span.whitespace-nowrap'); if(h) h.remove(); }
   }
 
   async function loadClinicalReview(pid){
     const el = document.getElementById('clinicalReviewPanel');
     if (!el) return;
+    const turn = loadTurn('review');
     el.innerHTML = '<div class="text-xs text-[#9aa0ab] py-3">Loading clinical review…</div>';
     try {
       const r = await fetch(`${CONVEX_URL}/clinical-review`, { method:'POST', headers: await convexHeaders(), body: JSON.stringify({ patient_id: pid }) });
       const j = await r.json();
-      if (pid !== selId) return; // another chart opened while this loaded
+      if (staleLoad('review', turn, pid)) return; // another chart opened, or a newer load started, while this loaded
       if (!j.ok || !j.review) { el.innerHTML = ''; return; }
       const rv = j.review;
       const items = (rv.clinical && rv.clinical.items) || [];
@@ -5360,7 +5378,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
           ${actions}
         </div>`;
     } catch (e) {
-      if (pid === selId) el.innerHTML = '';
+      if (!staleLoad('review', turn, pid)) el.innerHTML = '';
       console.warn('clinical review load failed:', e.message);
     }
   }
@@ -7159,9 +7177,10 @@ HARD RULES:
 
   async function loadChartNotes(pid){
     const box=document.getElementById('chartNotesPanel'); if(!box) return;
+    const turn=loadTurn('notes');
     box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Loading encounters…</div>');
-    let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load encounters.</div>'); return; }
-    if(pid!==selId) return; // another chart opened while this loaded
+    let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ if(!staleLoad('notes',turn,pid)) box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load encounters.</div>'); return; }
+    if(staleLoad('notes',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j || j.ok===false){ box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Encounter notes are available to providers and admins.</div>'); return; }
     window.__chartNotes=j.notes||[]; window.__chartFeatures=j.features||{};
     const list=window.__chartNotes.length?window.__chartNotes.map(renderNoteCard).join(''):'<div class="text-sm text-[#9aa0ab]">No encounter notes yet.</div>';
@@ -7532,8 +7551,9 @@ HARD RULES:
   }
   async function loadChartLists(pid){
     const box=document.getElementById('chartListsPanel'); if(!box) return;
-    let j; try{ j=await postLists({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=''; return; }
-    if(pid!==selId) return; // another chart opened while this loaded
+    const turn=loadTurn('lists');
+    let j; try{ j=await postLists({action:'list',patient_id:pid}); }catch(e){ if(!staleLoad('lists',turn,pid)) box.innerHTML=''; return; }
+    if(staleLoad('lists',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j || j.ok===false){ box.innerHTML=''; return; }   // non-clinical staff: hidden (notes tab carries the message)
     window.__chartProblems=j.problems||[]; window.__chartMeds=j.meds||[]; window.__chartVitals=j.vitals||[]; window.__chartListsWrite=!!j.canWrite; window.__chartVitalsWrite=!!(j.canWriteVitals||j.canWrite);
     window.__chartAllergies=j.allergies||[]; window.__chartSurgeries=j.surgeries||[]; window.__chartFamily=j.family||[];
@@ -7830,8 +7850,9 @@ HARD RULES:
   function fmtBytes(n){ if(n==null) return ''; if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(0)+' KB'; return (n/1048576).toFixed(1)+' MB'; }
   async function loadChartDocs(pid){
     const box=document.getElementById('chartDocsPanel'); if(!box) return;
-    let j; try{ j=await postDocs({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=''; return; }
-    if(pid!==selId) return; // another chart opened while this loaded
+    const turn=loadTurn('docs');
+    let j; try{ j=await postDocs({action:'list',patient_id:pid}); }catch(e){ if(!staleLoad('docs',turn,pid)) box.innerHTML=''; return; }
+    if(staleLoad('docs',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j || j.ok===false){ box.innerHTML=''; return; }
     window.__chartDocsWrite=!!j.canWrite; window.__chartDocs=j.docs||[];
     const rows=(j.docs||[]).length?j.docs.map(renderDocRow).join(''):'<div class="text-sm text-[#9aa0ab]">No documents on file.</div>';
@@ -7863,30 +7884,39 @@ HARD RULES:
   const waiverTextFor=(version)=>(window.FACILITY_WAIVER_HTML&&window.FACILITY_WAIVER_VERSION===version)?window.FACILITY_WAIVER_HTML:'';
   async function loadChartConsents(pid){
     const box=document.getElementById('chartConsentsPanel'); if(!box) return;
+    const turn=loadTurn('consents');
     box.innerHTML='<div class="text-sm text-[#9aa0ab]">Loading consents.</div>';
     let j; try{ j=await postDocs({action:'consents',patient_id:pid}); }catch(e){ j={ ok:false, error:'Could not load consents.' }; }
-    if(pid!==selId) return; // another chart opened while this loaded
+    if(staleLoad('consents',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j||j.ok===false){ box.innerHTML='<div class="text-sm text-rose-600">'+esc((j&&j.error)||'Could not load consents.')+'</div>'; return; }
-    window.__chartConsents=j;
+    j.__pid=pid; window.__chartConsents=j;
     const recs=j.records||[], docs=j.documents||[];
     const printAll=recs.length?`<button onclick="printConsents('all')" class="px-3 py-1.5 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-xs font-semibold hover:bg-[#f1f3f7]">Print all</button>`:'';
     const list=recs.length?recs.map((r,i)=>consentCard(r,i)).join(''):'<div class="text-sm text-[#9aa0ab]">No consents on file for this patient.</div>';
     const docList=docs.map(d=>`<div class="flex items-start justify-between gap-3 py-2 border-b border-[#f1f3f7] last:border-0"><div class="min-w-0"><div class="text-sm text-[#16201d]">${esc(d.filename)}</div><div class="text-[11px] text-[#6b7280]">Uploaded ${esc(consentWhen(d.created_at))}${d.uploaded_by?' by '+esc(d.uploaded_by):''}</div></div>${d.url?`<a href="${esc(d.url)}" target="_blank" rel="noopener" class="text-xs font-semibold text-[#0a6cf5] hover:underline shrink-0">Open to print</a>`:'<span class="text-xs text-[#9aa0ab]">unavailable</span>'}</div>`).join('');
     box.innerHTML=chartSection('Consents', printAll, `<div class="space-y-2">${list}</div>`)+(docs.length?chartSection('Uploaded consent files', '', `<div>${docList}</div>`):'');
   }
+  // A late entry (rebuilt intake) never shows "Agreed" (Grok review 12/17): its items are what the intake page required
+  // that day, and the one optional box shows as checked or not from the SMS tag on file.
+  const consentOptional=(x)=>/^Optional:/.test(String((x&&x.text)||''));
+  function consentMarkText(r,x){ if(r.source==='reconstructed') return consentOptional(x)?(x.agreed?'Box checked':'Box not checked'):'Required on the page'; return x.agreed?'Agreed':'Not agreed'; }
+  function consentMarkClass(r,x){ if(r.source==='reconstructed'&&!consentOptional(x)) return 'text-[#6b7280]'; return x.agreed?'text-emerald-700':'text-rose-600'; }
+  function consentPrintMark(r,x){ if(r.source==='reconstructed') return consentOptional(x)?(x.agreed?'[X] Box checked':'[ ] Box not checked'):'Required on the page'; return x.agreed?'[X] Agreed':'[ ] Not agreed'; }
+  function consentPrintColor(r,x){ if(r.source==='reconstructed'&&!consentOptional(x)) return '#374151'; return x.agreed?'#047857':'#be123c'; }
   function consentCard(r,i){
     const items=r.items||[];
     const notAgreed=items.filter(x=>!x.agreed).length;
-    const who=r.signature_name?'Signed by <b class="text-[#16201d]">'+esc(r.signature_name)+'</b> (typed e-signature)':(r.kind==='kiosk'?'Accepted at the front desk':(r.kind==='recording'?'Ticked in the video waiting room':''));
-    const meta=[consentWhen(r.at), r.version?'version '+esc(r.version):'', CONSENT_SURFACE[r.surface]?esc(CONSENT_SURFACE[r.surface]):''].filter(Boolean).join(' · ');
-    const summary=items.length?(items.length+' item'+(items.length===1?'':'s')+(notAgreed?', '+notAgreed+' not agreed':', all agreed')):'';
+    const who=r.typed_on_web_form&&r.signature_name?'Typed name: <b class="text-[#16201d]">'+esc(r.signature_name)+'</b>, entered on the public intake form (identity not verified)'
+      :r.signature_name?'Signed by <b class="text-[#16201d]">'+esc(r.signature_name)+'</b> (typed e-signature)':(r.kind==='kiosk'?'Accepted at the front desk':(r.kind==='recording'?'Ticked in the video waiting room':''));
+    const meta=[(r.source==='reconstructed'?'Chart created ':'')+consentWhen(r.at), r.version?'version '+esc(r.version):'', CONSENT_SURFACE[r.surface]?esc(CONSENT_SURFACE[r.surface]):''].filter(Boolean).join(' · ');
+    const summary=r.source==='reconstructed'?(items.length+' item'+(items.length===1?'':'s')+' on the intake page that day'):items.length?(items.length+' item'+(items.length===1?'':'s')+(notAgreed?', '+notAgreed+' not agreed':', all agreed')):'';
     const legacy=r.source==='checkin_note'?'<div class="text-[11px] text-[#6b7280] mt-1">Recorded before 11/7 from the check-in note; the wording below is the kiosk text in use on that date.</div>'
       :r.source==='clinical_review'?'<div class="text-[11px] text-[#6b7280] mt-1">Recorded before 11/7. If this patient sent more than one intake before then, only the latest signature was kept.</div>':'';
     const draft=consentPlaceholder(r)?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-1.5 text-[11px] text-[#9a5a00]">On this date the kiosk still showed draft wording (final text went live 7/24).</div>'
-      :r.source==='reconstructed'?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-1.5 text-[11px] text-[#9a5a00]">'+'Late entry made '+esc(consentWhen(r.entered_at))+'. Rebuilt from the intake page in use on the date above: that page would not submit until every required box below was checked and a first and last name was typed. The typed name, exact time, IP address, device and language were not kept, so this is not a signature. The wording shown is the English page.'+'</div>':'';
+      :r.source==='reconstructed'?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-1.5 text-[11px] text-[#9a5a00]">'+'<b>Late entry made '+esc(consentWhen(r.entered_at))+'. Not a signature.</b> Rebuilt from the intake page in use when this chart was created (the date above). That page would not submit until every required item below was checked and a first and last name was typed. The typed name, exact time, IP address, device and language were not kept. The wording shown is the English page.'+'</div>':'';
     const rows=items.map(x=>{
       const txt=x.text?esc(x.text):(x.group==='waiver'||x.id==='facility_waiver'?'Full waiver text, version '+esc(x.version||r.version||'')+', prints with this record.':'');
-      return `<div class="flex gap-2 py-1.5 border-b border-[#f1f3f7] last:border-0"><span class="${x.agreed?'text-emerald-700':'text-rose-600'} font-semibold text-xs shrink-0 w-24">${x.agreed?'Agreed':'Not agreed'}</span><div class="min-w-0 text-xs text-[#16201d]">${x.title?'<div class="font-semibold">'+esc(x.title)+(x.version?' <span class="font-normal text-[#9aa0ab]">('+esc(x.version)+')</span>':'')+'</div>':''}<div class="whitespace-pre-wrap text-[#3d4a45]">${txt}</div></div></div>`;
+      return `<div class="flex gap-2 py-1.5 border-b border-[#f1f3f7] last:border-0"><span class="${consentMarkClass(r,x)} font-semibold text-xs shrink-0 w-24">${consentMarkText(r,x)}</span><div class="min-w-0 text-xs text-[#16201d]">${x.title?'<div class="font-semibold">'+esc(x.title)+(x.version?' <span class="font-normal text-[#9aa0ab]">('+esc(x.version)+')</span>':'')+'</div>':''}<div class="whitespace-pre-wrap text-[#3d4a45]">${txt}</div></div></div>`;
     }).join('');
     const tech=[r.ip?'IP '+esc(r.ip):'', r.actor?'Kiosk armed by '+esc(r.actor):'', r.user_agent?'Browser: '+esc(r.user_agent):'', r.detail&&r.kind==='recording'?esc(r.detail):''].filter(Boolean).map(s=>'<div>'+s+'</div>').join('');
     return `<div class="rounded-xl border border-[#e6e9ee] p-3">
@@ -7894,17 +7924,18 @@ HARD RULES:
         <div class="text-[11px] text-[#6b7280] mt-0.5">${meta}</div>${who?'<div class="text-xs text-[#3d4a45] mt-1">'+who+'</div>':''}${legacy}</div>
         <button onclick="printConsents(${i})" class="px-3 py-1.5 rounded-xl bg-[#0a6cf5] text-white text-xs font-semibold hover:bg-[#0856c8] shrink-0">Print</button></div>
       ${draft}
-      ${items.length?`<details class="mt-2"><summary class="cursor-pointer text-xs font-semibold text-[#0a6cf5]">What they agreed to${summary?' ('+summary+')':''}</summary><div class="mt-1.5">${rows}</div>${tech?'<div class="mt-2 text-[11px] text-[#9aa0ab] break-all">'+tech+'</div>':''}</details>`:''}
+      ${items.length?`<details class="mt-2"><summary class="cursor-pointer text-xs font-semibold text-[#0a6cf5]">${r.source==='reconstructed'?'What the intake page showed':'What they agreed to'}${summary?' ('+summary+')':''}</summary><div class="mt-1.5">${rows}</div>${tech?'<div class="mt-2 text-[11px] text-[#9aa0ab] break-all">'+tech+'</div>':''}</details>`:''}
     </div>`;
   }
   // Patient header "Consents" button: the chart (Provider view, open to every staff role) on its Consents tab.
   window.crmConsentView = async function(pid){
     const box=document.getElementById('crmConsentList');
+    const turn=loadTurn('consentsCard');
     if(box) box.textContent='Loading consents.';
     let j; try{ j=await postDocs({action:'consents', patient_id:pid}); }catch(e){ j={ok:false, error:'Could not load consents.'}; }
-    if(selId!==pid) return;
+    if(staleLoad('consentsCard',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j||j.ok===false){ if(box) box.textContent=(j&&j.error)||'Could not load consents.'; return; }
-    window.__chartConsents=j;
+    j.__pid=pid; window.__chartConsents=j;
     const recs=j.records||[];
     if(!box) return;
     box.innerHTML=recs.length
@@ -7977,7 +8008,7 @@ HARD RULES:
       +(logo?'<img src="'+logo+'" alt="Vitality Weight Loss" style="height:38px;width:auto">':'')
       +'<div style="line-height:1.05"><div style="font-family:Montserrat,Inter,sans-serif;text-transform:uppercase;letter-spacing:.15em;font-weight:600;font-size:19px;color:#16201d">Vitality</div><div style="font-family:Montserrat,Inter,sans-serif;text-transform:uppercase;letter-spacing:.30em;font-weight:500;font-size:8.5px;color:#16201d;margin-top:3px">Weight Loss</div></div>'
       +'<div style="margin-left:auto;text-align:right;font-size:11px;color:#6b7280;line-height:1.45">Consent record'+(recs.length>1?'s':'')+'<br>'+esc(PRACTICE.address)+'<br>'+esc(PRACTICE.phone)+'</div></div>'
-      +'<table style="width:100%;font-size:13px;border-collapse:collapse;margin-bottom:10px"><tr><td style="padding:2px 0"><b>Patient:</b> '+esc(nm)+'</td><td><b>DOB:</b> '+esc(dob)+'</td><td><b>Record no.:</b> '+esc(mrnFor(selId))+'</td></tr></table>';
+      +'<table style="width:100%;font-size:13px;border-collapse:collapse;margin-bottom:10px"><tr><td style="padding:2px 0"><b>Patient:</b> '+esc(nm)+'</td><td><b>DOB:</b> '+esc(dob)+'</td><td><b>Record no.:</b> '+esc(mrnFor(j.__pid||selId))+'</td></tr></table>';
     const line=(k,v)=>v?'<tr><td style="padding:2px 10px 2px 0;color:#6b7280;white-space:nowrap;vertical-align:top">'+k+'</td><td style="padding:2px 0;word-break:break-all">'+v+'</td></tr>':'';
     const body=recs.map((r,ix)=>{
       const items=(r.items||[]).map(x=>{
@@ -7985,20 +8016,21 @@ HARD RULES:
         const wHtml=isWaiver&&!x.text?waiverTextFor(x.version||r.version):'';
         const text=x.text?'<div style="white-space:pre-wrap">'+esc(x.text)+'</div>':(wHtml?'<div style="font-size:11.5px">'+wHtml+'</div>':(isWaiver?'<div style="color:#9a5a00">Waiver text for version '+esc(x.version||r.version||'')+' is not on file in this browser.</div>':''));
         return '<div style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid #eef1f4;font-size:12.5px;line-height:1.45;page-break-inside:avoid">'
-          +'<div style="width:86px;flex-shrink:0;font-weight:600;color:'+(x.agreed?'#047857':'#be123c')+'">'+(x.agreed?'[X] Agreed':'[ ] Not agreed')+'</div>'
+          +'<div style="width:86px;flex-shrink:0;font-weight:600;color:'+consentPrintColor(r,x)+'">'+consentPrintMark(r,x)+'</div>'
           +'<div style="min-width:0">'+(x.title?'<div style="font-weight:600">'+esc(x.title)+(x.version?' ('+esc(x.version)+')':'')+'</div>':'')+text+'</div></div>';
       }).join('');
-      const sig=r.signature_name?'Signed electronically by typing the full legal name <b>'+esc(r.signature_name)+'</b> on '+esc(consentWhen(r.at))+'.'
+      const sig=r.typed_on_web_form&&r.signature_name?'Typed name <b>'+esc(r.signature_name)+'</b> entered on the public intake form on '+esc(consentWhen(r.at))+'. Identity was not verified.'
+        :r.signature_name?'Signed electronically by typing the full legal name <b>'+esc(r.signature_name)+'</b> on '+esc(consentWhen(r.at))+'.'
         :r.kind==='kiosk'?'Accepted on the front-desk check-in kiosk on '+esc(consentWhen(r.at))+'.'
         :r.kind==='recording'?'Consent box ticked in the video visit waiting room on '+esc(consentWhen(r.at))+'.'
-        :r.source==='reconstructed'?'No signature on file. '+'Late entry made '+esc(consentWhen(r.entered_at))+'. Rebuilt from the intake page in use on the date above: that page would not submit until every required box below was checked and a first and last name was typed. The typed name, exact time, IP address, device and language were not kept, so this is not a signature. The wording shown is the English page.'
+        :r.source==='reconstructed'?'No signature on file. '+'<b>Late entry made '+esc(consentWhen(r.entered_at))+'. Not a signature.</b> Rebuilt from the intake page in use when this chart was created (the date above). That page would not submit until every required item below was checked and a first and last name was typed. The typed name, exact time, IP address, device and language were not kept. The wording shown is the English page.'
         :'Recorded on '+esc(consentWhen(r.at))+'.';
       return '<div style="'+(ix?'page-break-before:always;':'')+'">'
         +(ix?head:'')
         +'<h2 style="font-size:15px;margin:4px 0 6px;color:#16201d">'+esc(r.title)+'</h2>'
         +'<table style="font-size:12px;border-collapse:collapse;margin-bottom:8px">'
-        +line('Date and time',esc(consentWhen(r.at)))
-        +line('Signature',r.signature_name?esc(r.signature_name)+' (typed e-signature)':'')
+        +(r.source==='reconstructed'?line('Chart created',esc(consentWhen(r.at)))+line('Late entry made',esc(consentWhen(r.entered_at))):line('Date and time',esc(consentWhen(r.at))))
+        +(r.typed_on_web_form?line('Typed name',r.signature_name?esc(r.signature_name)+' (public intake form, identity not verified)':''):line('Signature',r.signature_name?esc(r.signature_name)+' (typed e-signature)':''))
         +line('Version',esc(r.version||''))+line('Language',esc(r.language||''))
         +line('Where',esc(CONSENT_SURFACE[r.surface]||r.surface||''))
         +line('Kiosk armed by',esc(r.actor||''))+line('IP address',esc(r.ip||''))+line('Browser',esc(r.user_agent||''))
@@ -8237,9 +8269,10 @@ HARD RULES:
 
   async function loadChartBilling(pid){
     const box=document.getElementById('chartBillingPanel'); if(!box) return;
+    const turn=loadTurn('billing');
     box.innerHTML=chartSection('Insurance', '', '<div class="text-sm text-[#9aa0ab]">Loading…</div>');
-    let j; try{ j=await postBilling({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#be123c]">Could not load billing.</div>'); return; }
-    if(pid!==selId) return; // another chart opened while this loaded
+    let j; try{ j=await postBilling({action:'list',patient_id:pid}); }catch(e){ if(!staleLoad('billing',turn,pid)) box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#be123c]">Could not load billing.</div>'); return; }
+    if(staleLoad('billing',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j || j.ok===false){ box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#9aa0ab]">Billing is available to clinical and admin staff.</div>'); return; }
     window.__coverages=j.coverages||[]; window.__superbills=j.superbills||[]; window.__canCode=!!j.canCode; window.__canWriteIns=!!j.canWriteInsurance;
     window.__fees=j.fees||[];
@@ -8247,7 +8280,7 @@ HARD RULES:
     // Claims ride along only for the coder. Front desk takes cards; they do not watch claim status.
     let cj={claims:[]};
     if(j.canCode){ try{ cj=await postBilling({action:'claim_list',patient_id:pid}); }catch(e){ cj={claims:[]}; } }
-    if(pid!==selId) return; // another chart opened while this loaded
+    if(staleLoad('billing',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     window.__claims=(cj&&cj.claims)||[];
     box.innerHTML = insuranceCard(j) + superbillCard(j) + claimsCard(j);
   }
@@ -8743,6 +8776,8 @@ HARD RULES:
       <div class="text-[11px] text-[#9aa0ab]">Saving here sends nothing to a payer. Claims go out from Billing review, when someone presses Send to payer.</div>`;
     const footer=`${s?`<button onclick="deleteSuperbill('${s.id}')" class="mr-auto px-3 py-2 rounded-xl border border-[#e6e9ee] text-[#be123c] text-sm font-semibold hover:bg-[#fef2f2]">Delete</button>`:''}<button onclick="document.getElementById('listOverlay').remove()" class="px-3 py-2 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-sm font-semibold hover:bg-[#f1f3f7]">Cancel</button><button id="sbSave" onclick="saveSuperbill('${superbillId||''}','${noteId||''}')" class="px-4 py-2 rounded-xl bg-[#0a6cf5] text-white text-sm font-semibold hover:bg-[#0856c8]">Save</button>`;
     listModalShell(superbillId?'Edit coded visit':'Code a visit', body, footer, 'max-w-3xl');
+    // The window belongs to the patient it was opened for: Save files the visit there even if another chart opens meanwhile.
+    { const ov=document.getElementById('listOverlay'); if(ov) ov.dataset.pid=selId||''; }
     sbRenderDx(); sbRenderLines();
   };
   /** Selecting a roster entry writes into the same two fields the manual path uses, so save is unchanged. */
@@ -8757,6 +8792,7 @@ HARD RULES:
   };
   window.saveSuperbill=async function(superbillId, noteId){
     const gv=(id)=>{const e=document.getElementById(id);return e?e.value:undefined;};
+    const pid=(document.getElementById('listOverlay')?.dataset.pid)||selId; // the patient this window was opened for
     const billTo=gv('sbCoverage')||'';
     if(!billTo){ document.getElementById('sbBillErr')?.classList.remove('hidden'); document.getElementById('sbCoverage')?.focus(); return; }
     const btn=document.getElementById('sbSave'); if(btn){btn.disabled=true;btn.textContent='Saving…';}
@@ -8768,15 +8804,17 @@ HARD RULES:
       diagnoses:sbDx.filter(d=>(d.code||'').trim()).map(d=>({code:d.code.trim(),label:(d.label||'').trim()||undefined})),
       lines:sbLines.filter(l=>(l.cpt||'').trim()).map(l=>({ cpt:l.cpt.trim(), description:(l.description||'').trim()||undefined, modifiers:l.modifiers||[], units:Number(l.units)||1, charge_cents:Math.round((parseFloat(l.charge)||0)*100), dx_pointers:(l.dx_pointers||[]).map(Number) })),
     };
-    if(superbillId) payload.superbill_id=superbillId; else { payload.patient_id=selId; if(noteId) payload.note_id=noteId; }
-    try{ const r=await postBilling({action:'superbill_save',...payload}); if(!r.ok) throw new Error(r.error||'save failed'); document.getElementById('listOverlay')?.remove(); await loadChartBilling(selId); const bt=document.querySelector('#chartCard .chart-tab[data-ct="billing"]'); if(bt&&window.chartTab) window.chartTab('billing',bt); }
+    if(superbillId) payload.superbill_id=superbillId; else { payload.patient_id=pid; if(noteId) payload.note_id=noteId; }
+    try{ const r=await postBilling({action:'superbill_save',...payload}); if(!r.ok) throw new Error(r.error||'save failed'); document.getElementById('listOverlay')?.remove(); if(pid===selId) await loadChartBilling(pid); const bt=document.querySelector('#chartCard .chart-tab[data-ct="billing"]'); if(bt&&window.chartTab) window.chartTab('billing',bt); }
     catch(e){ alert('Could not save: '+e.message); if(btn){btn.disabled=false;btn.textContent='Save';} }
   };
   // Entry point from a signed encounter note: load coverages first so "Bill to" is populated.
   window.codeVisitFromNote=async function(noteId){
     // Load billing FIRST. Checking for an existing superbill against an unloaded list would miss it and
     // silently create a second bill for the same encounter.
-    if(!window.__superbills) await loadChartBilling(selId);
+    const pid=selId;
+    if(!window.__superbills) await loadChartBilling(pid);
+    if(pid!==selId) return; // another chart opened while billing loaded
     const existing=(window.__superbills||[]).find(s=>s.note_id===noteId);
     openSuperbillModal(existing?existing.id:'', existing?'':noteId);
   };

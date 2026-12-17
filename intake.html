@@ -1133,7 +1133,8 @@ const flow = [
       // from the page as displayed, so a Spanish visit keeps the Spanish wording (Luis 2026-12-17).
       const clean = (s) => String(s).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
       const shown = (id, fallback) => { const el = p.querySelector('[data-att="' + id + '"]'); return el ? clean(el.textContent) : fallback; };
-      state.attestationRecord = {
+      const prev = state.attestationRecord;
+      const rec = {
         version: 'intake-2026-12-17',
         capturedAtUTC: new Date().toISOString(),
         language: (window.__LANG === 'es') ? 'es' : 'en',
@@ -1144,6 +1145,10 @@ const flow = [
         attestations: ATTEST.map(a => ({ id: a.id, agreed: !!state.attest[a.id], text: shown(a.id, a.text) })),
         acknowledgments: ACKS.map(a => ({ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) })),
       };
+      // Try again with nothing changed keeps the first time, so the server sees the same intake, not a second signature.
+      const sameAs = (a) => a && JSON.stringify([a.signatureName, a.language, a.attestations, a.acknowledgments]) === JSON.stringify([rec.signatureName, rec.language, rec.attestations, rec.acknowledgments]);
+      if (sameAs(prev) && prev.capturedAtUTC) rec.capturedAtUTC = prev.capturedAtUTC;
+      state.attestationRecord = rec;
       save();
       submitIntake();
     };
@@ -1321,11 +1326,15 @@ async function submitIntake() {
         }
       })
     });
-    if (!prefsRes || prefsRes.status !== 200 || !prefsRes.ok) throw new Error('intake_unavailable');
+    if (!prefsRes || prefsRes.status !== 200 || !prefsRes.ok) {
+      const errBody = prefsRes ? await prefsRes.json().catch(() => null) : null;
+      throw new Error(errBody && errBody.error === 'consent_unsaved' ? 'consent_unsaved' : 'intake_unavailable');
+    }
     const accepted = await prefsRes.json().catch(() => null);
     if (!accepted || accepted.ok !== true || typeof accepted.patient_id !== 'string' || !accepted.patient_id.trim()) throw new Error('intake_unavailable');
     intakeAccepted = true;
-  } catch (_) {
+  } catch (err) {
+    const consentOnly = !!(err && err.message === 'consent_unsaved');
     let notice = document.getElementById('intakeSubmitError');
     if (!notice) {
       notice = document.createElement('p');
@@ -1333,9 +1342,13 @@ async function submitIntake() {
       notice.setAttribute('role', 'alert');
       btn.insertAdjacentElement('beforebegin', notice);
     }
-    notice.textContent = (window.__LANG === 'es')
-      ? 'La evaluación en línea no está disponible en este momento. Tus respuestas siguen en este formulario. Contacta a nuestro equipo de atención antes de volver a intentarlo.'
-      : 'Online intake is temporarily unavailable. Your answers are still in this form. Please contact our care team before trying again.';
+    notice.textContent = consentOnly
+      ? ((window.__LANG === 'es')
+        ? 'Recibimos tus respuestas, pero tu firma no se guardó. Presiona Volver a intentar para guardarla.'
+        : 'We received your answers, but your signature did not save. Press Try again to save it.')
+      : ((window.__LANG === 'es')
+        ? 'La evaluación en línea no está disponible en este momento. Tus respuestas siguen en este formulario. Contacta a nuestro equipo de atención antes de volver a intentarlo.'
+        : 'Online intake is temporarily unavailable. Your answers are still in this form. Please contact our care team before trying again.');
     btn.disabled = false;
     btn.textContent = (window.__LANG === 'es') ? 'Volver a intentar' : 'Try again';
     return; // Keep the draft and never show a submitted screen for an unaccepted intake.
