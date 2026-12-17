@@ -4186,10 +4186,13 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   }
   async function loadPatientEmails(p){
     if(!p||!p.email){ window.__crmEmails=[]; if(window.__actFilter==='email'){ const f=document.getElementById('actFeed'); if(f) f.innerHTML=renderEmailFeed([]); } return; }
+    let emails=[];
     try{
       const r=await fetch(CONVEX_URL+'/patient-emails',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({email:p.email})});
-      const j=await r.json(); window.__crmEmails = (j&&j.ok&&j.emails)?j.emails:[];
-    }catch(e){ console.warn('loadPatientEmails',e); window.__crmEmails=[]; }
+      const j=await r.json(); emails = (j&&j.ok&&j.emails)?j.emails:[];
+    }catch(e){ console.warn('loadPatientEmails',e); }
+    if(p.id!==selId) return; // another chart opened while this loaded
+    window.__crmEmails = emails;
     if(window.__actFilter==='email'){ const f=document.getElementById('actFeed'); if(f) f.innerHTML=renderEmailFeed(window.__crmEmails); }
   }
   window.focusNoteTab = function(){ setActTab('all'); const i=document.getElementById('noteInput'); if(i) i.focus(); };
@@ -4216,6 +4219,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
       const j = await r.json();
       tasks = (j&&j.ok&&j.tasks)?j.tasks:[];
     }catch(e){ console.warn('loadPatientTasks',e); }
+    if(pid!==selId) return; // another chart opened while this loaded
     window.__crmTasks = tasks;
     const open = tasks.filter(t=>t.status!=='done');
     // task-tab count
@@ -4411,6 +4415,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try{
       const r = await fetch(CONVEX_URL+'/portal-view',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({patient_id:p.id})});
       const j = await r.json();
+      if(p.id!==selId) return; // another chart opened while this loaded
       const body = document.getElementById('portalBody'); if(!body) return;
       if(!j.ok){ body.innerHTML = `<div class="text-sm text-[#be123c] py-8 text-center">${esc(j.error||'Could not load portal.')}</div>`; return; }
       const pt = j.patient||{}, na = j.nextAppt, ib = (j.inbody&&j.inbody.length)?j.inbody[j.inbody.length-1]:null, plan = j.plan, logs = j.logs||[];
@@ -4501,8 +4506,9 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     if(!tplBox||!btn) return;
     const ttPost=async(payload)=>{ const r=await fetch(CONVEX_URL+'/trainer-tasks',{method:'POST',headers:await convexHeaders(),body:JSON.stringify(payload)}); return await r.json(); };
     try{ const t=await ttPost({action:'templates'}); (t.templates||[]).forEach(tp=>{ const b=document.createElement('button'); b.className='px-2.5 py-1 rounded-full border border-[#e6e9ee] bg-[#f7f8fa] text-xs hover:border-[#0a6cf5]'; b.textContent=tp.title; b.onclick=()=>{ title.value=tp.title; detail.value=tp.detail||''; rec.value=tp.recurrence||'once'; title.dataset.tpl=tp.key; }; tplBox.appendChild(b); }); }catch(e){}
-    const loadList=async()=>{ try{ const j=await ttPost({action:'list',patient_id:pid}); const arr=j.tasks||[]; listBox.innerHTML=arr.length?arr.map(t=>`<div class="flex items-center justify-between gap-2 text-sm py-1 border-b border-[#f1f3f7] last:border-0"><span>${esc(t.title)} <span class="text-[11px] text-[#9aa0ab]">${t.recurrence!=='once'?esc(t.recurrence)+' · ':''}${t.done?'done ✓':'pending'}</span></span><button data-arch="${t.id}" class="ttArch text-[11px] text-[#be123c] hover:underline">remove</button></div>`).join(''):'<div class="text-xs text-[#9aa0ab]">No tasks assigned yet.</div>'; listBox.querySelectorAll('.ttArch').forEach(a=>{ a.onclick=async()=>{ await ttPost({action:'archive',task_id:a.dataset.arch}); loadList(); }; }); }catch(e){} };
+    const loadList=async()=>{ try{ const j=await ttPost({action:'list',patient_id:pid}); if(pid!==selId) return; const arr=j.tasks||[]; listBox.innerHTML=arr.length?arr.map(t=>`<div class="flex items-center justify-between gap-2 text-sm py-1 border-b border-[#f1f3f7] last:border-0"><span>${esc(t.title)} <span class="text-[11px] text-[#9aa0ab]">${t.recurrence!=='once'?esc(t.recurrence)+' · ':''}${t.done?'done ✓':'pending'}</span></span><button data-arch="${t.id}" class="ttArch text-[11px] text-[#be123c] hover:underline">remove</button></div>`).join(''):'<div class="text-xs text-[#9aa0ab]">No tasks assigned yet.</div>'; listBox.querySelectorAll('.ttArch').forEach(a=>{ a.onclick=async()=>{ await ttPost({action:'archive',task_id:a.dataset.arch}); loadList(); }; }); }catch(e){} };
     await loadList();
+    if(pid!==selId) return; // another chart opened while this loaded: never bind this patient's Assign to another's screen
     btn.onclick=async()=>{ const tt=(title.value||'').trim(); if(!tt){ msg.textContent='Enter or pick a task title.'; return; } btn.disabled=true; btn.textContent='Assigning…'; try{ const r=await ttPost({action:'assign',patient_id:pid,title:tt,detail:(detail.value||'').trim()||undefined,recurrence:rec.value,template_key:title.dataset.tpl||undefined}); if(r&&r.ok){ msg.textContent='Assigned ✓ Patient notified in-app and by email.'; title.value=''; detail.value=''; delete title.dataset.tpl; loadList(); } else { msg.textContent='Could not assign. '+((r&&r.error)||''); } }catch(e){ msg.textContent='Could not assign.'; } btn.disabled=false; btn.textContent='Assign'; };
   }
   // Fetch a signed URL for the patient's original InBody PDF and open it. Previously this was an
@@ -4533,13 +4539,14 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try{
       const r=await fetch(CONVEX_URL+'/crm-data',{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'thrive_token',patient_id:pid})});
       const j=await r.json();
+      if(pid!==selId) return; // another chart opened while this loaded: never show one patient's app link on another's screen
       if(!j||!j.ok||!j.token){ box.innerHTML='<div class="text-[11px] text-[#be123c] text-center px-1">QR unavailable</div>'; return; }
       const url='https://vitalityweightloss.health/m.html#t='+j.token;
       const link=document.getElementById('thriveLink'); if(link) link.href=url;
       box.innerHTML='';
       if(typeof QRCode==='undefined'){ box.innerHTML='<div class="text-[11px] text-[#9aa0ab] text-center px-1">Reload to load QR</div>'; return; }
       new QRCode(box,{text:url,width:130,height:130,colorDark:'#0b1220',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});
-    }catch(e){ box.innerHTML='<div class="text-[11px] text-[#be123c] text-center px-1">QR error</div>'; }
+    }catch(e){ if(pid===selId) box.innerHTML='<div class="text-[11px] text-[#be123c] text-center px-1">QR error</div>'; }
   }
 
   const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -5275,11 +5282,12 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try{
       const r=await fetch(`${CONVEX_URL}/crm-data`,{method:'POST',headers:await convexHeaders(),body:JSON.stringify({action:'checkpoint_narrative',patient_id:pid})});
       const j=await r.json();
+      if(pid!==selId) return; // another chart opened while this loaded
       if(j&&j.ok&&j.narrative){
         const body=esc(j.narrative).replace(/\n\n+/g,'</p><p class="mt-2">');
         el.innerHTML=`<div class="text-[10px] font-semibold tracking-[.12em] text-[#0a6cf5] uppercase mb-1.5">AI clinical summary <span class="text-[9px] text-[#9aa0ab] font-normal normal-case tracking-normal">· generated by Claude</span></div><p>${body}</p>`;
       } else { const h=el.querySelector('span.whitespace-nowrap'); if(h) h.remove(); }
-    }catch(e){ const h=el.querySelector('span.whitespace-nowrap'); if(h) h.remove(); }
+    }catch(e){ if(pid!==selId) return; const h=el.querySelector('span.whitespace-nowrap'); if(h) h.remove(); }
   }
 
   async function loadClinicalReview(pid){
@@ -5289,6 +5297,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     try {
       const r = await fetch(`${CONVEX_URL}/clinical-review`, { method:'POST', headers: await convexHeaders(), body: JSON.stringify({ patient_id: pid }) });
       const j = await r.json();
+      if (pid !== selId) return; // another chart opened while this loaded
       if (!j.ok || !j.review) { el.innerHTML = ''; return; }
       const rv = j.review;
       const items = (rv.clinical && rv.clinical.items) || [];
@@ -5351,7 +5360,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
           ${actions}
         </div>`;
     } catch (e) {
-      el.innerHTML = '';
+      if (pid === selId) el.innerHTML = '';
       console.warn('clinical review load failed:', e.message);
     }
   }
@@ -7151,7 +7160,8 @@ HARD RULES:
   async function loadChartNotes(pid){
     const box=document.getElementById('chartNotesPanel'); if(!box) return;
     box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Loading encounters…</div>');
-    let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load encounters.</div>'); return; }
+    let j; try{ j=await postChart({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=chartShell('<div class="text-sm text-[#be123c]">Could not load encounters.</div>'); return; }
+    if(pid!==selId) return; // another chart opened while this loaded
     if(!j || j.ok===false){ box.innerHTML=chartShell('<div class="text-sm text-[#9aa0ab]">Encounter notes are available to providers and admins.</div>'); return; }
     window.__chartNotes=j.notes||[]; window.__chartFeatures=j.features||{};
     const list=window.__chartNotes.length?window.__chartNotes.map(renderNoteCard).join(''):'<div class="text-sm text-[#9aa0ab]">No encounter notes yet.</div>';
@@ -7522,7 +7532,8 @@ HARD RULES:
   }
   async function loadChartLists(pid){
     const box=document.getElementById('chartListsPanel'); if(!box) return;
-    let j; try{ j=await postLists({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=''; return; }
+    let j; try{ j=await postLists({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=''; return; }
+    if(pid!==selId) return; // another chart opened while this loaded
     if(!j || j.ok===false){ box.innerHTML=''; return; }   // non-clinical staff: hidden (notes tab carries the message)
     window.__chartProblems=j.problems||[]; window.__chartMeds=j.meds||[]; window.__chartVitals=j.vitals||[]; window.__chartListsWrite=!!j.canWrite; window.__chartVitalsWrite=!!(j.canWriteVitals||j.canWrite);
     window.__chartAllergies=j.allergies||[]; window.__chartSurgeries=j.surgeries||[]; window.__chartFamily=j.family||[];
@@ -7819,7 +7830,8 @@ HARD RULES:
   function fmtBytes(n){ if(n==null) return ''; if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(0)+' KB'; return (n/1048576).toFixed(1)+' MB'; }
   async function loadChartDocs(pid){
     const box=document.getElementById('chartDocsPanel'); if(!box) return;
-    let j; try{ j=await postDocs({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=''; return; }
+    let j; try{ j=await postDocs({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=''; return; }
+    if(pid!==selId) return; // another chart opened while this loaded
     if(!j || j.ok===false){ box.innerHTML=''; return; }
     window.__chartDocsWrite=!!j.canWrite; window.__chartDocs=j.docs||[];
     const rows=(j.docs||[]).length?j.docs.map(renderDocRow).join(''):'<div class="text-sm text-[#9aa0ab]">No documents on file.</div>';
@@ -8226,7 +8238,8 @@ HARD RULES:
   async function loadChartBilling(pid){
     const box=document.getElementById('chartBillingPanel'); if(!box) return;
     box.innerHTML=chartSection('Insurance', '', '<div class="text-sm text-[#9aa0ab]">Loading…</div>');
-    let j; try{ j=await postBilling({action:'list',patient_id:pid}); }catch(e){ box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#be123c]">Could not load billing.</div>'); return; }
+    let j; try{ j=await postBilling({action:'list',patient_id:pid}); }catch(e){ if(pid===selId) box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#be123c]">Could not load billing.</div>'); return; }
+    if(pid!==selId) return; // another chart opened while this loaded
     if(!j || j.ok===false){ box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#9aa0ab]">Billing is available to clinical and admin staff.</div>'); return; }
     window.__coverages=j.coverages||[]; window.__superbills=j.superbills||[]; window.__canCode=!!j.canCode; window.__canWriteIns=!!j.canWriteInsurance;
     window.__fees=j.fees||[];
@@ -8234,6 +8247,7 @@ HARD RULES:
     // Claims ride along only for the coder. Front desk takes cards; they do not watch claim status.
     let cj={claims:[]};
     if(j.canCode){ try{ cj=await postBilling({action:'claim_list',patient_id:pid}); }catch(e){ cj={claims:[]}; } }
+    if(pid!==selId) return; // another chart opened while this loaded
     window.__claims=(cj&&cj.claims)||[];
     box.innerHTML = insuranceCard(j) + superbillCard(j) + claimsCard(j);
   }
