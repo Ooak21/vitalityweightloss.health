@@ -1328,13 +1328,14 @@ async function submitIntake() {
     });
     if (!prefsRes || prefsRes.status !== 200 || !prefsRes.ok) {
       const errBody = prefsRes ? await prefsRes.json().catch(() => null) : null;
-      throw new Error(errBody && errBody.error === 'consent_unsaved' ? 'consent_unsaved' : 'intake_unavailable');
+      throw new Error(errBody && (errBody.error === 'consent_unsaved' || errBody.error === 'phone_on_file') ? errBody.error : 'intake_unavailable');
     }
     const accepted = await prefsRes.json().catch(() => null);
     if (!accepted || accepted.ok !== true || typeof accepted.patient_id !== 'string' || !accepted.patient_id.trim()) throw new Error('intake_unavailable');
     intakeAccepted = true;
   } catch (err) {
     const consentOnly = !!(err && err.message === 'consent_unsaved');
+    const phoneOnFile = !!(err && err.message === 'phone_on_file');
     let notice = document.getElementById('intakeSubmitError');
     if (!notice) {
       notice = document.createElement('p');
@@ -1342,7 +1343,11 @@ async function submitIntake() {
       notice.setAttribute('role', 'alert');
       btn.insertAdjacentElement('beforebegin', notice);
     }
-    notice.textContent = consentOnly
+    notice.textContent = phoneOnFile
+      ? ((window.__LANG === 'es')
+        ? 'Ya tenemos un registro con este número de teléfono y otro correo electrónico. Llama a nuestro equipo al (702) 602-5002 para terminar tu evaluación. Tus respuestas siguen en este formulario.'
+        : 'We already have a record with this phone number under a different email. Please call our care team at (702) 602-5002 to finish your intake. Your answers are still in this form.')
+      : consentOnly
       ? ((window.__LANG === 'es')
         ? 'Recibimos tus respuestas, pero tu firma no se guardó. Presiona Volver a intentar para guardarla.'
         : 'We received your answers, but your signature did not save. Press Try again to save it.')

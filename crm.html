@@ -1614,7 +1614,7 @@
       const [nj,bj]=await Promise.all([postChart({action:'list',patient_id:pid}), postBilling({action:'list',patient_id:pid})]);
       if(selId!==pid) return; // another chart opened while this loaded: never open this patient's coding window there
       window.__chartNotes=(nj&&nj.notes)||[];
-      if(bj&&bj.ok!==false){ window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
+      if(bj&&bj.ok!==false){ window.__billingPid=pid; window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
     }catch(e){ alert('Could not open that note to code it: '+((e&&e.message)||'error')); return; }
     if(!(window.__chartNotes||[]).some(n=>n.id===noteId)){ alert('That note is not on this chart any more. Reload Billing review.'); return; }
     codeVisitFromNote(noteId);
@@ -1707,7 +1707,7 @@
     const [bj,nj]=await Promise.all([postBilling({action:'list',patient_id:pid}).catch(()=>null), postChart({action:'list',patient_id:pid}).catch(()=>null)]);
     if(selId!==pid) return; // another chart opened while this loaded: never open this patient's coded visit there
     if(nj&&nj.ok!==false&&Array.isArray(nj.notes)){ window.__chartNotes=nj.notes; window.__chartFeatures=nj.features||{}; }
-    if(bj&&bj.ok!==false){ window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
+    if(bj&&bj.ok!==false){ window.__billingPid=pid; window.__coverages=bj.coverages||[]; window.__superbills=bj.superbills||[]; window.__canCode=!!bj.canCode; window.__canWriteIns=!!bj.canWriteInsurance; window.__fees=bj.fees||[]; window.__renderers=bj.rendering_providers||[]; }
     const bt=document.querySelector('#chartCard .chart-tab[data-ct="billing"]'); if(bt&&window.chartTab) window.chartTab('billing',bt);
     const sb=(window.__superbills||[]).find(x=>x.id===sbId);
     if(!sb){ alert('That coded visit is not on this chart any more. Reload Billing review.'); return; }
@@ -2724,7 +2724,7 @@
     updateInquiryBadge(); kpis();
     select(id);
   };
-  function select(id){ if(typeof veeActive!=='undefined'&&veeActive)veeStop(); selId=id; if(section!=='referrals'&&(patients||[]).some(x=>x.id===id)) rememberChart(id); renderList(); renderDetail(); if(section!=='referrals') chartAlertsOnOpen(id); }
+  function select(id){ if(typeof veeActive!=='undefined'&&veeActive)veeStop(); if(id!==selId){ window.__coverages=null; window.__superbills=null; window.__billingPid=null; } selId=id; if(section!=='referrals'&&(patients||[]).some(x=>x.id===id)) rememberChart(id); renderList(); renderDetail(); if(section!=='referrals') chartAlertsOnOpen(id); }
   // Netty 12/3: Recently Accessed Clients. The last 10 charts the signed-in user opened, newest first.
   // localStorage keeps patient ids ONLY, per user (recent_charts:<email>); no names, no DOB. Names and DOB
   // come from the loaded board at render time, and an id not on the board (archived, removed, another
@@ -8274,7 +8274,7 @@ HARD RULES:
     let j; try{ j=await postBilling({action:'list',patient_id:pid}); }catch(e){ if(!staleLoad('billing',turn,pid)) box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#be123c]">Could not load billing.</div>'); return; }
     if(staleLoad('billing',turn,pid)) return; // another chart opened, or a newer load started, while this loaded
     if(!j || j.ok===false){ box.innerHTML=chartSection('Insurance','','<div class="text-sm text-[#9aa0ab]">Billing is available to clinical and admin staff.</div>'); return; }
-    window.__coverages=j.coverages||[]; window.__superbills=j.superbills||[]; window.__canCode=!!j.canCode; window.__canWriteIns=!!j.canWriteInsurance;
+    window.__billingPid=pid; window.__coverages=j.coverages||[]; window.__superbills=j.superbills||[]; window.__canCode=!!j.canCode; window.__canWriteIns=!!j.canWriteInsurance;
     window.__fees=j.fees||[];
     window.__renderers=j.rendering_providers||[];
     // Claims ride along only for the coder. Front desk takes cards; they do not watch claim status.
@@ -8711,6 +8711,9 @@ HARD RULES:
    * rather than re-keying the chart.
    */
   window.openSuperbillModal=function(superbillId, noteId){
+    // Bill to is built from the billing lists: they must be this chart's (Grok recheck 12/17).
+    if(window.__billingPid!==selId){ alert('Billing for this chart is still loading. Try again in a moment.'); if(selId) loadChartBilling(selId); return; }
+    const _sbPt=(patients||[]).find(x=>x.id===selId); const _sbName=_sbPt?((_sbPt.first||'')+' '+(_sbPt.last||'')).trim():'';
     const s=superbillId?(window.__superbills||[]).find(x=>x.id===superbillId):null;
     const note=noteId?(window.__chartNotes||[]).find(x=>x.id===noteId):null;
     sbDx = s?(s.diagnoses||[]).map(d=>({code:d.code,label:d.label||''}))
@@ -8775,7 +8778,7 @@ HARD RULES:
       <label class="block text-xs font-semibold text-[#3d4a45]">Billing note (optional)<textarea id="sbNote" rows="2" class="field mt-1 block w-full resize-none">${esc(s?s.note:'')}</textarea></label>
       <div class="text-[11px] text-[#9aa0ab]">Saving here sends nothing to a payer. Claims go out from Billing review, when someone presses Send to payer.</div>`;
     const footer=`${s?`<button onclick="deleteSuperbill('${s.id}')" class="mr-auto px-3 py-2 rounded-xl border border-[#e6e9ee] text-[#be123c] text-sm font-semibold hover:bg-[#fef2f2]">Delete</button>`:''}<button onclick="document.getElementById('listOverlay').remove()" class="px-3 py-2 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-sm font-semibold hover:bg-[#f1f3f7]">Cancel</button><button id="sbSave" onclick="saveSuperbill('${superbillId||''}','${noteId||''}')" class="px-4 py-2 rounded-xl bg-[#0a6cf5] text-white text-sm font-semibold hover:bg-[#0856c8]">Save</button>`;
-    listModalShell(superbillId?'Edit coded visit':'Code a visit', body, footer, 'max-w-3xl');
+    listModalShell((superbillId?'Edit coded visit':'Code a visit')+(_sbName?' · '+esc(_sbName):''), body, footer, 'max-w-3xl');
     // The window belongs to the patient it was opened for: Save files the visit there even if another chart opens meanwhile.
     { const ov=document.getElementById('listOverlay'); if(ov) ov.dataset.pid=selId||''; }
     sbRenderDx(); sbRenderLines();
@@ -8792,7 +8795,8 @@ HARD RULES:
   };
   window.saveSuperbill=async function(superbillId, noteId){
     const gv=(id)=>{const e=document.getElementById(id);return e?e.value:undefined;};
-    const pid=(document.getElementById('listOverlay')?.dataset.pid)||selId; // the patient this window was opened for
+    const pid=document.getElementById('listOverlay')?.dataset.pid||''; // the patient this window was opened for
+    if(!superbillId && !pid){ alert('Close this window and code the visit again from the chart.'); return; }
     const billTo=gv('sbCoverage')||'';
     if(!billTo){ document.getElementById('sbBillErr')?.classList.remove('hidden'); document.getElementById('sbCoverage')?.focus(); return; }
     const btn=document.getElementById('sbSave'); if(btn){btn.disabled=true;btn.textContent='Saving…';}
@@ -8813,8 +8817,8 @@ HARD RULES:
     // Load billing FIRST. Checking for an existing superbill against an unloaded list would miss it and
     // silently create a second bill for the same encounter.
     const pid=selId;
-    if(!window.__superbills) await loadChartBilling(pid);
-    if(pid!==selId) return; // another chart opened while billing loaded
+    if(!window.__superbills || window.__billingPid!==pid) await loadChartBilling(pid);
+    if(pid!==selId || window.__billingPid!==pid) return; // another chart opened, or billing did not load for this patient
     const existing=(window.__superbills||[]).find(s=>s.note_id===noteId);
     openSuperbillModal(existing?existing.id:'', existing?'':noteId);
   };
