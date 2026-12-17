@@ -7870,7 +7870,8 @@ HARD RULES:
     const summary=items.length?(items.length+' item'+(items.length===1?'':'s')+(notAgreed?', '+notAgreed+' not agreed':', all agreed')):'';
     const legacy=r.source==='checkin_note'?'<div class="text-[11px] text-[#6b7280] mt-1">Recorded before 11/7 from the check-in note; the wording below is the kiosk text in use on that date.</div>'
       :r.source==='clinical_review'?'<div class="text-[11px] text-[#6b7280] mt-1">Recorded before 11/7. If this patient sent more than one intake before then, only the latest signature was kept.</div>':'';
-    const draft=consentPlaceholder(r)?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-1.5 text-[11px] text-[#9a5a00]">On this date the kiosk still showed draft wording (final text went live 7/24).</div>':'';
+    const draft=consentPlaceholder(r)?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-1.5 text-[11px] text-[#9a5a00]">On this date the kiosk still showed draft wording (final text went live 7/24).</div>'
+      :r.source==='reconstructed'?'<div class="mt-2 rounded-xl bg-[#fff7ed] border border-[#ffd9a8] px-2.5 py-1.5 text-[11px] text-[#9a5a00]">'+'Late entry made '+esc(consentWhen(r.entered_at))+'. Rebuilt from the intake page in use on the date above: that page would not submit until every required box below was checked and a first and last name was typed. The typed name, exact time, IP address, device and language were not kept, so this is not a signature. The wording shown is the English page.'+'</div>':'';
     const rows=items.map(x=>{
       const txt=x.text?esc(x.text):(x.group==='waiver'||x.id==='facility_waiver'?'Full waiver text, version '+esc(x.version||r.version||'')+', prints with this record.':'');
       return `<div class="flex gap-2 py-1.5 border-b border-[#f1f3f7] last:border-0"><span class="${x.agreed?'text-emerald-700':'text-rose-600'} font-semibold text-xs shrink-0 w-24">${x.agreed?'Agreed':'Not agreed'}</span><div class="min-w-0 text-xs text-[#16201d]">${x.title?'<div class="font-semibold">'+esc(x.title)+(x.version?' <span class="font-normal text-[#9aa0ab]">('+esc(x.version)+')</span>':'')+'</div>':''}<div class="whitespace-pre-wrap text-[#3d4a45]">${txt}</div></div></div>`;
@@ -7977,7 +7978,9 @@ HARD RULES:
       }).join('');
       const sig=r.signature_name?'Signed electronically by typing the full legal name <b>'+esc(r.signature_name)+'</b> on '+esc(consentWhen(r.at))+'.'
         :r.kind==='kiosk'?'Accepted on the front-desk check-in kiosk on '+esc(consentWhen(r.at))+'.'
-        :r.kind==='recording'?'Consent box ticked in the video visit waiting room on '+esc(consentWhen(r.at))+'.':'Recorded on '+esc(consentWhen(r.at))+'.';
+        :r.kind==='recording'?'Consent box ticked in the video visit waiting room on '+esc(consentWhen(r.at))+'.'
+        :r.source==='reconstructed'?'No signature on file. '+'Late entry made '+esc(consentWhen(r.entered_at))+'. Rebuilt from the intake page in use on the date above: that page would not submit until every required box below was checked and a first and last name was typed. The typed name, exact time, IP address, device and language were not kept, so this is not a signature. The wording shown is the English page.'
+        :'Recorded on '+esc(consentWhen(r.at))+'.';
       return '<div style="'+(ix?'page-break-before:always;':'')+'">'
         +(ix?head:'')
         +'<h2 style="font-size:15px;margin:4px 0 6px;color:#16201d">'+esc(r.title)+'</h2>'
