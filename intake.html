@@ -1057,7 +1057,7 @@ const flow = [
       cb.checked = !!state.attest[a.id];
       cb.onchange = e => { state.attest[a.id] = e.target.checked; save(); validateAll(); };
       row.appendChild(cb);
-      row.appendChild(h('div', { style:'font-size:13px;line-height:1.5;color:var(--ink);' }, [a.text]));
+      row.appendChild(h('div', { style:'font-size:13px;line-height:1.5;color:var(--ink);', 'data-att': a.id }, [a.text]));
       attWrap.appendChild(row);
     });
     p.appendChild(attWrap);
@@ -1127,7 +1127,26 @@ const flow = [
     const submit = h('button', { class:'cta cta-green', type:'button', id:'submitBtn', disabled:'true' }, [
       document.createTextNode('Submit')
     ]);
-    submit.onclick = submitIntake;
+    submit.onclick = () => {
+      // The consent record for the chart's Consents tab (same shape glp1.html sends): the exact words shown, which
+      // boxes were checked, the typed signature, when, and on what device. The server adds the IP. Statements are read
+      // from the page as displayed, so a Spanish visit keeps the Spanish wording (Luis 2026-12-17).
+      const clean = (s) => String(s).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      const shown = (id, fallback) => { const el = p.querySelector('[data-att="' + id + '"]'); return el ? clean(el.textContent) : fallback; };
+      state.attestationRecord = {
+        version: 'intake-2026-12-17',
+        capturedAtUTC: new Date().toISOString(),
+        language: (window.__LANG === 'es') ? 'es' : 'en',
+        program: state.reason || '',
+        signatureName: state.sigName || '',
+        userAgent: navigator.userAgent,
+        pageUrl: window.location.href,
+        attestations: ATTEST.map(a => ({ id: a.id, agreed: !!state.attest[a.id], text: shown(a.id, a.text) })),
+        acknowledgments: ACKS.map(a => ({ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) })),
+      };
+      save();
+      submitIntake();
+    };
     p.appendChild(h('div', { style:'text-align:center;' }, [submit]));
     p.appendChild(h('div', { class:'skip-info' }, ['Secure Clover checkout · Cancel anytime']));
 
@@ -1276,6 +1295,7 @@ async function submitIntake() {
       body: JSON.stringify({
         email: state.email, first: state.firstName, last: state.lastName, phone: state.phone,
         tags: state.acks && state.acks[5] ? [...tags, 'sms-consent'] : tags, requestPortalLogin: true,
+        attestation: state.attestationRecord || undefined,
         dob: state.dob || undefined, sex: state.sex || undefined,
         addr_line1: state.addrLine1 || undefined, addr_line2: state.addrLine2 || undefined,
         addr_city: state.addrCity || undefined, addr_state: state.addrState || undefined, addr_zip: state.addrZip || undefined,
