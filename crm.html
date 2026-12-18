@@ -4663,7 +4663,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
                   :            'bg-white border border-[#e6e9ee] hover:border-[#0a6cf5]/60';
     const badge = touched ? `<span class="text-[9px] font-bold uppercase tracking-wide text-[#92400e] bg-[#fde68a] rounded px-1 py-0.5" title="Opened by ${esc(p.touched_by)} but not moved">👁 ${esc(touchFirst)}</span>`
                 : isNew ? '<span class="text-[9px] font-bold uppercase tracking-wide text-white bg-[#0a7a3d] rounded px-1 py-0.5">New</span>' : '';
-    const trackHtml = ((_stg==='referral_auth' || _stg==='collection') && isActivePatient(p)) ? '<span class="text-[9px] font-bold uppercase tracking-wide text-[#0a7a3d] bg-[#dcfce7] rounded px-1 py-0.5" title="This patient is active. The card stays in this queue until staff move it.">Active patient</span>' : '';
+    const trackHtml = ((_stg==='referral_auth' || _stg==='collection' || _stg==='vitality_direct') && isActivePatient(p)) ? '<span class="text-[9px] font-bold uppercase tracking-wide text-[#0a7a3d] bg-[#dcfce7] rounded px-1 py-0.5" title="This patient is active. The card stays in this queue until staff move it.">Active patient</span>' : '';
     const ageHtml = touched
       ? `<span class="text-[#92400e] font-semibold flex-shrink-0" title="Opened by ${esc(p.touched_by)}, not moved">👁 ${p.touched_at?rel(new Date(p.touched_at).toISOString()):'seen'}</span>`
       : isNew
