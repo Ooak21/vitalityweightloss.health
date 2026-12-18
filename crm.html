@@ -398,7 +398,7 @@
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-xs text-[#6b7280] font-semibold">Program</label><select id="apProgram" class="field mt-1"><option value="glp1">GLP-1 weight loss</option><option value="medicare_glp1">Medicare GLP-1 Bridge</option><option value="metabolic">Metabolic &amp; hormone</option><option value="coaching">Coaching &amp; nutrition</option><option value="unsure">Not sure yet</option></select></div>
-        <div><label class="text-xs text-[#6b7280] font-semibold">Status</label><select id="apStatus" class="field mt-1" onchange="document.getElementById('apRefRow').classList.toggle('hidden',this.value!=='referral_auth'&&!window.__apReferMode)"><option value="intake">Intake</option><option value="verification">Verification</option><option value="schedule">Schedule</option><option value="follow_up">Follow Up</option><option value="referral_auth">Referral/Auth</option><option value="provider_review">Provider Review</option><option value="collection">Collection</option><option value="active">Active</option></select></div>
+        <div><label class="text-xs text-[#6b7280] font-semibold">Status</label><select id="apStatus" class="field mt-1" onchange="document.getElementById('apRefRow').classList.toggle('hidden',this.value!=='referral_auth'&&!window.__apReferMode)"><option value="intake">Intake</option><option value="verification">Verification</option><option value="schedule">Schedule</option><option value="follow_up">Follow Up</option><option value="referral_auth">Referral/Auth</option><option value="provider_review">Provider Review</option><option value="collection">Collection</option><option value="vitality_direct">Vitality Direct</option><option value="active">Active</option></select></div>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-xs text-[#6b7280] font-semibold">Referred by (optional)</label><select id="apReferPractice" onchange="apReferProviderOpts()" class="field mt-1"><option value="">— none —</option></select></div>
@@ -4566,8 +4566,8 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
   // ============ Board: status queues (11/19 meeting memo) ============
-  // Intake, Verification, Schedule, Follow Up, Referral/Auth, Provider Review, Collection, Archive,
-  // Active, in the memo's order. pipeline_stage comes resolved from the backend (explicit drag wins,
+  // Intake, Verification, Schedule, Follow Up, Referral/Auth, Provider Review, Collection,
+  // Vitality Direct, Archive, Active. pipeline_stage comes resolved from the backend (explicit drag wins,
   // old sales-lane keys are translated there, else derived from clinical status). New inquiries
   // land in Intake and carry p.new_inquiry. Archive is not a lane: dropping a card there runs the
   // existing Archive record (reason, off the board, automated emails stop, nothing deleted).
@@ -4579,11 +4579,12 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
     {k:'referral_auth',  label:'Referral/Auth',   accent:'#8b5cf6', tint:'#f7f8fa'},
     {k:'provider_review',label:'Provider Review', accent:'#8b5cf6', tint:'#f7f8fa'},
     {k:'collection',     label:'Collection',      accent:'#be123c', tint:'#f7f8fa'},
+    {k:'vitality_direct',label:'Vitality Direct', accent:'#0f766e', tint:'#f7f8fa'},
     {k:'archive',        label:'Archive',         accent:'#6b7280', tint:'#f7f8fa', archive:true},
     {k:'active',         label:'Active',          accent:'#0a7a3d', tint:'#f0fdf4'},
   ];
   let boardOpen = false;
-  const BOARD_LANES = new Set(['intake','verification','schedule','follow_up','referral_auth','provider_review','collection','active']);
+  const BOARD_LANES = new Set(['intake','verification','schedule','follow_up','referral_auth','provider_review','collection','vitality_direct','active']);
   // Netty 12/3: a card moved to a queue stays in that queue until staff move it. The card is drawn
   // in its saved queue key (pipeline_stage). lane and badges no longer place a card.
   function stageOf(p){
@@ -4642,7 +4643,7 @@ ${skipNote ? '' : `          <div class="flex gap-2 mt-2 pt-3 border-t border-[#
   addEventListener('keydown', e=>{ if(e.key==='Escape' && boardOpen) toggleBoard(); });
   // Work queues where "new" (green) and "touched but not moved" (yellow) are meaningful. Active is
   // excluded, so opening an active patient never strands a yellow card on them.
-  const BOARD_EARLY = new Set(['intake','verification','schedule','follow_up','referral_auth','provider_review','collection']);
+  const BOARD_EARLY = new Set(['intake','verification','schedule','follow_up','referral_auth','provider_review','collection','vitality_direct']);
   function boardCard(p){
     const ch = {phone:'📞',web:'🌐',chat:'💬'}[p.channel]||'';
     const dropTs = p.created || p.last_activity;                 // stable drop-in time

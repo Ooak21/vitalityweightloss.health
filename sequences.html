@@ -113,7 +113,7 @@
   const CONVEX_URL = "https://quixotic-cat-492.convex.site";
   let TG=null, cur=null, TPLS=[], SEQS=[], PATIENTS=[], PARTNERS=[], enrollSel=new Set(), enrollMode='patients';
   // Board status queues (11/19 memo), same keys as the CRM board. Archived records are off the board, so no Archive group.
-  const PIPE=[{k:'intake',label:'Intake'},{k:'verification',label:'Verification'},{k:'schedule',label:'Schedule'},{k:'follow_up',label:'Follow Up'},{k:'referral_auth',label:'Referral/Auth'},{k:'provider_review',label:'Provider Review'},{k:'collection',label:'Collection'},{k:'active',label:'Active'}];
+  const PIPE=[{k:'intake',label:'Intake'},{k:'verification',label:'Verification'},{k:'schedule',label:'Schedule'},{k:'follow_up',label:'Follow Up'},{k:'referral_auth',label:'Referral/Auth'},{k:'provider_review',label:'Provider Review'},{k:'collection',label:'Collection'},{k:'vitality_direct',label:'Vitality Direct'},{k:'active',label:'Active'}];
   const REFS=[{k:'prospect',label:'Prospect'},{k:'contacted',label:'Contacted'},{k:'meeting_set',label:'Meeting Set'},{k:'active_referrer',label:'Active Referrer'},{k:'dormant',label:'Dormant'}];
   const ICON={email:'<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4.5 7 7.5 5.5L19.5 7"/>',wait:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',task:'<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="m7.8 12 2.8 2.8 5.6-6"/>'};
   const ic=(n,s)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="${s||18}" height="${s||18}" style="vertical-align:middle">${ICON[n]||''}</svg>`;
