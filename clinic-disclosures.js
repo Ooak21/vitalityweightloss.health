@@ -197,3 +197,58 @@ window.VITALITY_DISCLOSURES = {
     }
   }
 };
+
+/* Used by every intake (intake.html, glp1.html, care-intake.html, bloom.html) and the check-in iPad (checkin.html),
+   so all of them show the same documents and save the same record. */
+(function (V) {
+  var ORDER = [['insurance', 6], ['service', 7], ['noshow', 8], ['ai', 9]];
+  V.ids = ORDER.map(function (o) { return o[1]; });
+
+  /** The four documents as intake cards. The ids sit next to each page's own acknowledgments (1, 2, 3, 5). */
+  V.acks = function (lang) {
+    return ORDER.map(function (o) {
+      var d = V.docs[o[0]][lang === 'es' ? 'es' : 'en'];
+      return { id: o[1], doc: o[0], title: d.title, html: d.ack, body: d.html, choice: d.yes ? { yes: d.yes, no: d.no } : null };
+    });
+  };
+
+  /** Plain words of a document, as the patient read them. */
+  V.plain = function (html) {
+    return String(html).replace(/<br>|<\/p>|<\/h4>/g, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
+      .replace(/&bull;/g, '\u2022').replace(/\s+/g, ' ').trim();
+  };
+
+  /** What goes on the consent record: the signed statement (or the answer picked), then the full document in parts
+      under the server's 4,000 characters per item. */
+  V.record = function (a, picked) {
+    var first = a.choice
+      ? { id: a.id + '-' + picked, doc: a.title + (picked === 'yes' ? ': consented' : ': DECLINED'), agreed: true, text: a.choice[picked] }
+      : { id: a.id, doc: a.title, agreed: !!picked, text: V.plain(a.html) };
+    var parts = V.plain(a.body).match(/[\s\S]{1,3500}(?=\s|$)/g) || [];
+    return [first].concat(parts.map(function (t, i) {
+      return { id: a.id + '-text-' + (i + 1), doc: a.title + ' (' + V.version + ')', agreed: !!picked, text: t.trim() };
+    }));
+  };
+
+  /** Yes and no buttons for a document that asks for a choice. Either answer lets the patient continue. */
+  V.choiceRows = function (a, picked, locked, onPick) {
+    return ['yes', 'no'].map(function (v) {
+      var row = document.createElement('label');
+      row.className = 'notrans';
+      row.style.cssText = 'display:flex;gap:10px;align-items:flex-start;margin-top:10px;cursor:pointer;';
+      var r = document.createElement('input');
+      r.type = 'radio'; r.name = 'ack-choice-' + a.id; r.value = v; r.checked = picked === v; r.disabled = !!locked;
+      r.style.cssText = 'margin-top:3px;width:17px;height:17px;flex:0 0 auto;accent-color:var(--accent, #0a6cf5);';
+      r.onchange = function () { onPick(v); };
+      var t = document.createElement('div'); t.textContent = a.choice[v];
+      row.appendChild(r); row.appendChild(t);
+      return row;
+    });
+  };
+
+  /** Shown in place of the documents when they are missing. The page keeps Submit off. */
+  V.missingText = {
+    en: 'Some documents did not load. Please refresh the page, or call us at (702) 602-5002.',
+    es: 'No se pudieron cargar todos los documentos. Actualice la p\u00e1gina o llame al (702) 602-5002.',
+  };
+})(window.VITALITY_DISCLOSURES);

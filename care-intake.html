@@ -770,6 +770,7 @@
 
 <main id="root"></main>
 
+<script src="/clinic-disclosures.js?v=2"></script>
 <script>
 // CONFIG ---------------------------------------------------------------------
 // Clover hosted-checkout URLs per track.
@@ -1315,7 +1316,7 @@ const flow = [
       : PRICING[drug].label;
     const _variantEs = drug==='tirz' ? 'inyecciones semanales de tirzepatida compuesta' : drug==='oral' ? 'semaglutida oral (sublingual) diaria compuesta' : 'inyecciones semanales de semaglutida compuesta';
     const _variantEn = drug==='tirz' ? 'weekly compounded tirzepatide injections' : drug==='oral' ? 'daily compounded oral (sublingual) semaglutide' : 'weekly compounded semaglutide injections';
-    const ACKS = _ackEs ? [
+    const _pageAcks = _ackEs ? [
       { id:1, html:'Envío esta evaluación para una <strong>revisión de telesalud asincrónica</strong> por el Dr. Peter DeBry, MD. He leído los riesgos y beneficios de ' + _variantEs + ' y consiento el tratamiento <strong>si el Dr. DeBry aprueba mi receta</strong> según mi historial.', doc:'consent' },
       { id:2, html:'Entiendo que mi medicamento es <strong>preparado (compuesto)</strong> por una <strong>farmacia 503A con licencia en EE. UU.</strong> y <strong>no está aprobado por la FDA</strong>, aunque el ingrediente activo sí está aprobado por la FDA en su forma de marca.', doc:'compounded' },
       { id:3, html:'Asumo voluntariamente los riesgos, libero a Vitality de responsabilidad salvo por negligencia grave, y reconozco haber recibido el Aviso de Prácticas de Privacidad de HIPAA.', doc:'risk' },
@@ -1328,6 +1329,15 @@ const flow = [
       { id:4, html:'I agree to <strong>' + PRICING[drug].label + '</strong> recurring billing through Clover, with the right to cancel any time. <strong>If Dr. DeBry declines me, I receive a full refund.</strong>', doc:'billing' },
       { id:5, optional:true, html:'<strong>Optional:</strong> By providing your phone number and checking this box, you agree to receive SMS appointment reminders, care follow-ups, and account notifications from DeBry Vitality Academies PC (Vitality Weight Loss). Message frequency may vary. Standard Message and Data Rates may apply. Reply STOP to opt out. Reply HELP for help. Consent is not a condition of purchase or treatment. We will not share mobile information with third parties for promotional or marketing purposes. See our <a href="/sms.html" target="_blank" rel="noopener">Text Message Program</a>, <a href="/terms.html" target="_blank" rel="noopener">SMS Terms</a>, and <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.', doc:'comms' }
     ];
+
+    // Clinic disclosures (Fred 2026-12-18), the same four on every intake. Wording and record: /clinic-disclosures.js.
+    // If that file did not load, Submit stays off, so nobody signs an intake that is missing them.
+    const _cd = window.VITALITY_DISCLOSURES;
+    if (!_cd) p.appendChild(h('div', { class:'info warn notrans', id:'discMissing' }, [_ackEs
+      ? 'No se pudieron cargar todos los documentos. Actualice la página o llame al (702) 602-5002.'
+      : 'Some documents did not load. Please refresh the page, or call us at (702) 602-5002.']));
+    // Order: this page's medication consents, the clinic disclosures, then risk, billing and texting.
+    const ACKS = [ ..._pageAcks.slice(0, 2), ...(_cd ? _cd.acks(_ackEs ? 'es' : 'en') : []), ..._pageAcks.slice(2) ];
 
     // Track which docs the user has already opened (persists across reloads / back-nav).
     state.acksRead = state.acksRead || {};
@@ -1357,7 +1367,7 @@ const flow = [
         card.classList.toggle('checked', e.target.checked);
         save(); validateAll();
       };
-      body.appendChild(cb);
+      if (!a.choice) body.appendChild(cb);
 
       const txt = h('div', { class:'ack-text' });
       const para = h('div', { class:'notrans' }); para.innerHTML = a.html; txt.appendChild(para);
@@ -1368,7 +1378,7 @@ const flow = [
         : (alreadyRead ? 'Read the full document again' : '📖 Open & read the full document (required)');
       det.appendChild(sum);
       const docBody = h('div', { class:'notrans' });
-      docBody.innerHTML = ((window.__LANG==='es' && window.DOCS_ES) ? window.DOCS_ES : DOCS)[a.doc];
+      docBody.innerHTML = ((window.__LANG==='es' && window.DOCS_ES) ? window.DOCS_ES : DOCS)[a.doc] || a.body || '';
       det.appendChild(docBody);
       // Unlock the checkbox the first time the user opens this document.
       det.addEventListener('toggle', () => {
@@ -1376,6 +1386,7 @@ const flow = [
           state.acksRead[a.id] = true;
           card.classList.remove('locked');
           cb.disabled = false;
+          body.querySelectorAll('input[type=radio]').forEach(r => { r.disabled = false; });
           banner.className = 'ack-banner done';
           banner.innerHTML = _doneIcon + '<span>' + _bannerDoneText + '</span>';
           sum.textContent = (window.__LANG==='es') ? 'Leer de nuevo el documento completo' : 'Read the full document again';
@@ -1383,6 +1394,9 @@ const flow = [
         }
       });
       txt.appendChild(det);
+      if (a.choice) _cd.choiceRows(a, state.acks[a.id], !alreadyRead, v => {
+        state.acks[a.id] = v; card.classList.add('checked'); save(); validateAll();
+      }).forEach(row => txt.appendChild(row));
       body.appendChild(txt);
       card.appendChild(body);
 
@@ -1392,6 +1406,7 @@ const flow = [
             if (!det.open) det.open = true;
             return;
           }
+          if (a.choice) return;
           cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
         }
       };
@@ -1417,7 +1432,27 @@ const flow = [
     const submit = h('button', { class:'cta cta-green', type:'button', id:'submitBtn', disabled:'true' }, [
       document.createTextNode('Submit & Continue to Payment')
     ]);
-    submit.onclick = submitIntake;
+    submit.onclick = () => {
+      // The words shown, what was checked and the typed name, for the chart's Consents tab (same shape as intake.html).
+      const clean = (t) => String(t).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      const rec = {
+        version: 'care-intake-2026-12-28',
+        capturedAtUTC: new Date().toISOString(),
+        language: (window.__LANG === 'es') ? 'es' : 'en',
+        program: state.drug || '',
+        signatureName: state.sigName || '',
+        userAgent: navigator.userAgent,
+        pageUrl: window.location.href,
+        attestations: [],
+        acknowledgments: ACKS.flatMap(a => a.body ? _cd.record(a, state.acks[a.id])
+          : [{ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) }]),
+      };
+      // Try again with nothing changed keeps the first time, so the server sees one signature, not two.
+      const prev = state.attestationRecord;
+      if (prev && JSON.stringify([prev.signatureName, prev.acknowledgments]) === JSON.stringify([rec.signatureName, rec.acknowledgments])) rec.capturedAtUTC = prev.capturedAtUTC;
+      state.attestationRecord = rec;
+      submitIntake();
+    };
     p.appendChild(h('div', { style:'text-align:center;' }, [submit]));
     p.appendChild(h('p', { id:'submitError', class:'skip-info', role:'alert', hidden:'' }));
     p.appendChild(h('div', { class:'skip-info' }, ['Secure Clover checkout · Cancel anytime']));
@@ -1425,7 +1460,7 @@ const flow = [
     function validateAll() {
       const allAcks = ACKS.every(a => a.optional || state.acks[a.id]);
       const sigOk = (state.sigName||'').trim().split(' ').filter(Boolean).length >= 2;
-      submit.disabled = !(allAcks && sigOk);
+      submit.disabled = !(_cd && allAcks && sigOk);
     }
     validateAll();
   }}
@@ -1557,6 +1592,7 @@ window.goToClover = function() {
 };
 
 // SUBMIT ---------------------------------------------------------------------
+let careLeadSaved = '';   // email of the lead already saved this visit, so Try again never files it twice
 async function submitIntake() {
   const btn = document.getElementById('submitBtn');
   if (!btn || btn.disabled) return;
@@ -1572,6 +1608,8 @@ async function submitIntake() {
     // Posts to our own Convex CRM. This also alerts Fred (sendLeadAlert).
     // The signed intake remains in memory for this visit. The saved draft expires
     // after 30 minutes idle; clinical detail is sent in health_notes to the CRM.
+    const email = String(state.email || '').trim();
+    if (!careLeadSaved || careLeadSaved !== email) {
     const response = await fetch('https://quixotic-cat-492.convex.site/lead', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1606,6 +1644,23 @@ async function submitIntake() {
     const receipt = await response.json();
     if (!receipt || receipt.ok !== true || typeof receipt.patient_id !== 'string' || !receipt.patient_id.trim()) {
       throw new Error('Submission not confirmed');
+    }
+    careLeadSaved = email;
+    }
+    // The signed consents go on the chart the lead just made (matched by email). Blocking: a signature that did not
+    // save is not a finished intake.
+    if (state.attestationRecord) {
+      const saved = await fetch('https://quixotic-cat-492.convex.site/patient-prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email, first: state.firstName || '', last: state.lastName || '', phone: state.phone || '',
+          tags: state.acks && state.acks[9] === 'no' ? ['ai-transcription-declined'] : [],
+          attestation: state.attestationRecord
+        })
+      });
+      const kept = await saved.json().catch(() => null);
+      if (saved.status !== 200 || !kept || kept.ok !== true) throw new Error('Consents not confirmed');
     }
   } catch (e) {
     btn.disabled = false; btn.textContent = buttonLabel;

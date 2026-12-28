@@ -215,7 +215,7 @@ p{margin:0;}
 
 <main id="root"></main>
 
-<script src="/clinic-disclosures.js"></script>
+<script src="/clinic-disclosures.js?v=2"></script>
 <script type="module">
   // Supabase client for account creation + auto-sign-in. Same storageKey as the portal
   // so the session carries straight into portal.html (same origin).
@@ -969,14 +969,10 @@ const flow = [
     const _commsAck = _ackEs
       ? { id:5, optional:true, html:'<strong>Opcional:</strong> Al proporcionar su n\u00famero de tel\u00e9fono y marcar esta casilla, acepta recibir SMS de recordatorios de citas, seguimientos de cuidado y avisos de cuenta de DeBry Vitality Academies PC (Vitality Weight Loss). Message frequency may vary. Standard Message and Data Rates may apply. Reply STOP to opt out. Reply HELP for help. El consentimiento no es condici\u00f3n de compra ni de tratamiento. No compartiremos informaci\u00f3n m\u00f3vil con terceros con fines promocionales o de marketing. Consulte nuestro <a href="/sms.html" target="_blank" rel="noopener">Programa de mensajes de texto</a>, <a href="/terms.html" target="_blank" rel="noopener">T\u00e9rminos de SMS</a> y <a href="/privacy.html" target="_blank" rel="noopener">Pol\u00edtica de privacidad</a>.', doc:'comms' }
       : { id:5, optional:true, html:'<strong>Optional:</strong> By providing your phone number and checking this box, you agree to receive SMS appointment reminders, care follow-ups, and account notifications from DeBry Vitality Academies PC (Vitality Weight Loss). Message frequency may vary. Standard Message and Data Rates may apply. Reply STOP to opt out. Reply HELP for help. Consent is not a condition of purchase or treatment. We will not share mobile information with third parties for promotional or marketing purposes. See our <a href="/sms.html" target="_blank" rel="noopener">Text Message Program</a>, <a href="/terms.html" target="_blank" rel="noopener">SMS Terms</a>, and <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.', doc:'comms' };
-    // Clinic disclosures (Fred 2026-12-18): insurance billing consent, service agreement, no-show policy, AI use.
-    // Every visit type signs them. Wording lives in /clinic-disclosures.js. If that file did not load, Submit stays
-    // off (validateAll), so nobody can sign an intake that is missing them.
+    // Clinic disclosures (Fred 2026-12-18), the same four on every intake. Wording and record: /clinic-disclosures.js.
+    // If that file did not load, Submit stays off, so nobody signs an intake that is missing them.
     const _cd = window.VITALITY_DISCLOSURES;
-    const _cdDoc = (k) => _cd.docs[k][_ackEs ? 'es' : 'en'];
-    const _clinicAcks = _cd ? [['insurance', 6], ['service', 7], ['noshow', 8], ['ai', 9]].map(([k, id]) => (
-      { id, doc: k, title: _cdDoc(k).title, html: _cdDoc(k).ack, body: _cdDoc(k).html, choice: k === 'ai' ? { yes: _cdDoc(k).yes, no: _cdDoc(k).no } : null }
-    )) : [];
+    const _clinicAcks = _cd ? _cd.acks(_ackEs ? 'es' : 'en') : [];
     if (!_cd) p.appendChild(h('div', { class:'info warn notrans', id:'discMissing' }, [_ackEs
       ? 'No se pudieron cargar todos los documentos. Actualice la página o llame al (702) 602-5002.'
       : 'Some documents did not load. Please refresh the page, or call us at (702) 602-5002.']));
@@ -1037,17 +1033,9 @@ const flow = [
         }
       });
       txt.appendChild(det);
-      // A real yes or no (AI transcription): either answer lets the patient continue. acks[id] holds 'yes' or 'no'.
-      if (a.choice) ['yes', 'no'].forEach(v => {
-        const row = h('label', { class:'notrans', style:'display:flex;gap:10px;align-items:flex-start;margin-top:10px;cursor:pointer;' });
-        const r = h('input', { type:'radio', name:'ack-choice-' + a.id, value:v, style:'margin-top:3px;width:17px;height:17px;flex:0 0 auto;accent-color:var(--accent);' });
-        r.checked = state.acks[a.id] === v;
-        r.disabled = !alreadyRead;
-        r.onchange = () => { state.acks[a.id] = v; card.classList.add('checked'); save(); validateAll(); };
-        row.appendChild(r);
-        row.appendChild(h('div', {}, [a.choice[v]]));
-        txt.appendChild(row);
-      });
+      if (a.choice) _cd.choiceRows(a, state.acks[a.id], !alreadyRead, v => {
+        state.acks[a.id] = v; card.classList.add('checked'); save(); validateAll();
+      }).forEach(row => txt.appendChild(row));
       body.appendChild(txt);
       card.appendChild(body);
 
@@ -1168,19 +1156,8 @@ const flow = [
         userAgent: navigator.userAgent,
         pageUrl: window.location.href,
         attestations: ATTEST.map(a => ({ id: a.id, agreed: !!state.attest[a.id], text: shown(a.id, a.text) })),
-        acknowledgments: ACKS.flatMap(a => {
-          if (!a.body) return [{ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) }];
-          // Clinic disclosures keep the full document too, in parts under the server's 4,000 characters per item.
-          const docText = clean(a.body.replace(/<br>|<\/p>|<\/h4>/g, ' ').replace(/&amp;/g, '&').replace(/&bull;/g, '\u2022'));
-          const parts = docText.match(/[\s\S]{1,3500}(?=\s|$)/g) || [];
-          const picked = state.acks[a.id];
-          return [
-            ...(a.choice
-              ? [{ id: a.id + '-' + picked, doc: a.title, agreed: true, text: a.choice[picked] }]
-              : [{ id: a.id, doc: a.title, agreed: !!picked, text: clean(a.html).replace(/&amp;/g, '&') }]),
-            ...parts.map((t, i) => ({ id: a.id + '-text-' + (i + 1), doc: a.title + ' (' + _cd.version + ')', agreed: !!picked, text: t.trim() })),
-          ];
-        }),
+        acknowledgments: ACKS.flatMap(a => a.body ? _cd.record(a, state.acks[a.id])
+          : [{ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) }]),
       };
       // Try again with nothing changed keeps the first time, so the server sees the same intake, not a second signature.
       const sameAs = (a) => a && JSON.stringify([a.signatureName, a.language, a.attestations, a.acknowledgments]) === JSON.stringify([rec.signatureName, rec.language, rec.attestations, rec.acknowledgments]);

@@ -159,6 +159,7 @@
 
 <!-- Shared facility-waiver text + version. Single source of truth across checkout + checkin (async flows excluded). -->
 <script src="/facility-waiver.js"></script>
+<script src="/clinic-disclosures.js?v=2"></script>
 
 <script type="module">
   // --- config + auth (individual staff sign-in via Convex Auth; same accounts as the CRM) ---
@@ -177,6 +178,20 @@
     { key:'facility_waiver', version: (window.FACILITY_WAIVER_VERSION || 'FFW-2026-07-05'), title:'Fitness Facility Use, Assumption of Risk & Release of Liability',
       body: (window.FACILITY_WAIVER_HTML || 'Fitness Facility Waiver unavailable. Please see the front desk.') },
   ];
+
+  // The clinic disclosures, the same four every online intake shows (/clinic-disclosures.js). The key is the readable
+  // name because the check-in note prints it.
+  const CLINIC = window.VITALITY_DISCLOSURES;
+  if (CLINIC) DISCLOSURES.splice(3, 0, ...CLINIC.acks('en').map(a => ({
+    key: a.title, domId: 'clinic-' + a.doc, version: CLINIC.version, title: a.title, choice: a.choice, body: a.body, statement: CLINIC.plain(a.html) })));
+
+  // What is saved for each one. A document with a yes or no choice saves the answer in its name and first line.
+  function discRecord(d){
+    const text = plainText(d.body);
+    if (d.choice) return { key: 'AI transcription: ' + (agreed[d.key] === 'yes' ? 'consented' : 'declined'), version: d.version,
+      title: d.title + (agreed[d.key] === 'yes' ? ': patient consented to transcription' : ': patient declined transcription'), text: d.choice[agreed[d.key]] + '\n\n' + text };
+    return { key: d.key, version: d.version, title: d.title, text: d.statement ? d.statement + '\n\n' + text : text };
+  }
 
   // Plain text of a disclosure body (the waiver is HTML), paragraph breaks kept, for the patient's consent record.
   function plainText(html){
@@ -296,22 +311,28 @@
       wrap.innerHTML =
         '<div class="disc-head"><h3>' + d.title + '</h3></div>' +
         '<div class="disc-body">' + d.body + '</div>' +
-        '<div class="agree" id="agree-' + d.key + '">' +
+        (d.choice ? ['yes', 'no'] : ['']).map(v =>
+        '<div class="agree" data-v="' + v + '">' +
           '<div class="check"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>' +
-          '<span>I have read and agree</span>' +
-        '</div>';
-      wrap.querySelector('.agree').addEventListener('click', () => toggleAgree(d.key));
+          '<span>' + (v ? d.choice[v] : 'I have read and agree') + '</span>' +
+        '</div>').join('');
+      wrap.id = 'disc-' + (d.domId || d.key);
+      wrap.querySelectorAll('.agree').forEach(el => el.addEventListener('click', () => toggleAgree(d, el.dataset.v, wrap)));
       list.appendChild(wrap);
     });
     updateDiscState();
   }
-  function toggleAgree(key){
-    agreed[key] = !agreed[key];
-    document.getElementById('agree-' + key).classList.toggle('on', !!agreed[key]);
+  function toggleAgree(d, v, wrap){
+    agreed[d.key] = d.choice ? v : !agreed[d.key];
+    wrap.querySelectorAll('.agree').forEach(el => el.classList.toggle('on', d.choice ? el.dataset.v === v : !!agreed[d.key]));
     updateDiscState();
   }
   function updateDiscState(){
     const done = DISCLOSURES.filter(d => agreed[d.key]).length;
+    if (!CLINIC){
+      document.getElementById('discProgress').textContent = 'Some documents did not load. Please see the front desk.';
+      document.getElementById('checkinBtn').disabled = true; return;
+    }
     document.getElementById('discProgress').textContent =
       done === DISCLOSURES.length ? 'All set. Tap Check in below.' : 'Agreed to ' + done + ' of ' + DISCLOSURES.length + '.';
     document.getElementById('checkinBtn').disabled = done !== DISCLOSURES.length;
@@ -335,7 +356,7 @@
           appt_id: patient.appt ? patient.appt.id : undefined,
           // The exact words shown go on the patient's consent record (chart Consents tab), so a printed copy
           // matches what they accepted here. The waiver body is HTML; the record keeps its plain text.
-          disclosures: DISCLOSURES.map(d => ({ key:d.key, version:d.version, title:d.title, text:plainText(d.body) })),
+          disclosures: DISCLOSURES.map(discRecord),
           arrival_label: arrivalLabel,
           appt_label: apptLabel || undefined,
         }),
