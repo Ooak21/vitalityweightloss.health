@@ -215,6 +215,7 @@ p{margin:0;}
 
 <main id="root"></main>
 
+<script src="/clinic-disclosures.js"></script>
 <script type="module">
   // Supabase client for account creation + auto-sign-in. Same storageKey as the portal
   // so the session carries straight into portal.html (same origin).
@@ -968,7 +969,18 @@ const flow = [
     const _commsAck = _ackEs
       ? { id:5, optional:true, html:'<strong>Opcional:</strong> Al proporcionar su n\u00famero de tel\u00e9fono y marcar esta casilla, acepta recibir SMS de recordatorios de citas, seguimientos de cuidado y avisos de cuenta de DeBry Vitality Academies PC (Vitality Weight Loss). Message frequency may vary. Standard Message and Data Rates may apply. Reply STOP to opt out. Reply HELP for help. El consentimiento no es condici\u00f3n de compra ni de tratamiento. No compartiremos informaci\u00f3n m\u00f3vil con terceros con fines promocionales o de marketing. Consulte nuestro <a href="/sms.html" target="_blank" rel="noopener">Programa de mensajes de texto</a>, <a href="/terms.html" target="_blank" rel="noopener">T\u00e9rminos de SMS</a> y <a href="/privacy.html" target="_blank" rel="noopener">Pol\u00edtica de privacidad</a>.', doc:'comms' }
       : { id:5, optional:true, html:'<strong>Optional:</strong> By providing your phone number and checking this box, you agree to receive SMS appointment reminders, care follow-ups, and account notifications from DeBry Vitality Academies PC (Vitality Weight Loss). Message frequency may vary. Standard Message and Data Rates may apply. Reply STOP to opt out. Reply HELP for help. Consent is not a condition of purchase or treatment. We will not share mobile information with third parties for promotional or marketing purposes. See our <a href="/sms.html" target="_blank" rel="noopener">Text Message Program</a>, <a href="/terms.html" target="_blank" rel="noopener">SMS Terms</a>, and <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.', doc:'comms' };
-    const ACKS = [ ...(isGlp1 ? _medAcks : []), _riskAck, _commsAck ];
+    // Clinic disclosures (Fred 2026-12-18): insurance billing consent, service agreement, no-show policy, AI use.
+    // Every visit type signs them. Wording lives in /clinic-disclosures.js. If that file did not load, Submit stays
+    // off (validateAll), so nobody can sign an intake that is missing them.
+    const _cd = window.VITALITY_DISCLOSURES;
+    const _cdDoc = (k) => _cd.docs[k][_ackEs ? 'es' : 'en'];
+    const _clinicAcks = _cd ? [['insurance', 6], ['service', 7], ['noshow', 8], ['ai', 9]].map(([k, id]) => (
+      { id, doc: k, title: _cdDoc(k).title, html: _cdDoc(k).ack, body: _cdDoc(k).html, choice: k === 'ai' ? { yes: _cdDoc(k).yes, no: _cdDoc(k).no } : null }
+    )) : [];
+    if (!_cd) p.appendChild(h('div', { class:'info warn notrans', id:'discMissing' }, [_ackEs
+      ? 'No se pudieron cargar todos los documentos. Actualice la página o llame al (702) 602-5002.'
+      : 'Some documents did not load. Please refresh the page, or call us at (702) 602-5002.']));
+    const ACKS = [ ...(isGlp1 ? _medAcks : []), ..._clinicAcks, _riskAck, _commsAck ];
 
     // Track which docs the user has already opened (persists across reloads / back-nav).
     state.acksRead = state.acksRead || {};
@@ -998,7 +1010,7 @@ const flow = [
         card.classList.toggle('checked', e.target.checked);
         save(); validateAll();
       };
-      body.appendChild(cb);
+      if (!a.choice) body.appendChild(cb);
 
       const txt = h('div', { class:'ack-text' });
       const para = h('div', { class:'notrans' }); para.innerHTML = a.html; txt.appendChild(para);
@@ -1009,7 +1021,7 @@ const flow = [
         : (alreadyRead ? 'Read the full document again' : '📖 Open & read the full document (required)');
       det.appendChild(sum);
       const docBody = h('div', { class:'notrans' });
-      docBody.innerHTML = ((window.__LANG==='es' && window.DOCS_ES) ? window.DOCS_ES : DOCS)[a.doc];
+      docBody.innerHTML = ((window.__LANG==='es' && window.DOCS_ES) ? window.DOCS_ES : DOCS)[a.doc] || a.body || '';
       det.appendChild(docBody);
       // Unlock the checkbox the first time the user opens this document.
       det.addEventListener('toggle', () => {
@@ -1017,6 +1029,7 @@ const flow = [
           state.acksRead[a.id] = true;
           card.classList.remove('locked');
           cb.disabled = false;
+          body.querySelectorAll('input[type=radio]').forEach(r => { r.disabled = false; });
           banner.className = 'ack-banner done';
           banner.innerHTML = _doneIcon + '<span>' + _bannerDoneText + '</span>';
           sum.textContent = (window.__LANG==='es') ? 'Leer de nuevo el documento completo' : 'Read the full document again';
@@ -1024,6 +1037,17 @@ const flow = [
         }
       });
       txt.appendChild(det);
+      // A real yes or no (AI transcription): either answer lets the patient continue. acks[id] holds 'yes' or 'no'.
+      if (a.choice) ['yes', 'no'].forEach(v => {
+        const row = h('label', { class:'notrans', style:'display:flex;gap:10px;align-items:flex-start;margin-top:10px;cursor:pointer;' });
+        const r = h('input', { type:'radio', name:'ack-choice-' + a.id, value:v, style:'margin-top:3px;width:17px;height:17px;flex:0 0 auto;accent-color:var(--accent);' });
+        r.checked = state.acks[a.id] === v;
+        r.disabled = !alreadyRead;
+        r.onchange = () => { state.acks[a.id] = v; card.classList.add('checked'); save(); validateAll(); };
+        row.appendChild(r);
+        row.appendChild(h('div', {}, [a.choice[v]]));
+        txt.appendChild(row);
+      });
       body.appendChild(txt);
       card.appendChild(body);
 
@@ -1033,6 +1057,7 @@ const flow = [
             if (!det.open) det.open = true;
             return;
           }
+          if (a.choice) return;
           cb.checked = !cb.checked; cb.dispatchEvent(new Event('change'));
         }
       };
@@ -1135,7 +1160,7 @@ const flow = [
       const shown = (id, fallback) => { const el = p.querySelector('[data-att="' + id + '"]'); return el ? clean(el.textContent) : fallback; };
       const prev = state.attestationRecord;
       const rec = {
-        version: 'intake-2026-12-17',
+        version: 'intake-2026-12-28',
         capturedAtUTC: new Date().toISOString(),
         language: (window.__LANG === 'es') ? 'es' : 'en',
         program: state.reason || '',
@@ -1143,7 +1168,19 @@ const flow = [
         userAgent: navigator.userAgent,
         pageUrl: window.location.href,
         attestations: ATTEST.map(a => ({ id: a.id, agreed: !!state.attest[a.id], text: shown(a.id, a.text) })),
-        acknowledgments: ACKS.map(a => ({ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) })),
+        acknowledgments: ACKS.flatMap(a => {
+          if (!a.body) return [{ id: a.id, doc: a.doc, agreed: !!state.acks[a.id], text: clean(a.html) }];
+          // Clinic disclosures keep the full document too, in parts under the server's 4,000 characters per item.
+          const docText = clean(a.body.replace(/<br>|<\/p>|<\/h4>/g, ' ').replace(/&amp;/g, '&').replace(/&bull;/g, '\u2022'));
+          const parts = docText.match(/[\s\S]{1,3500}(?=\s|$)/g) || [];
+          const picked = state.acks[a.id];
+          return [
+            ...(a.choice
+              ? [{ id: a.id + '-' + picked, doc: a.title, agreed: true, text: a.choice[picked] }]
+              : [{ id: a.id, doc: a.title, agreed: !!picked, text: clean(a.html).replace(/&amp;/g, '&') }]),
+            ...parts.map((t, i) => ({ id: a.id + '-text-' + (i + 1), doc: a.title + ' (' + _cd.version + ')', agreed: !!picked, text: t.trim() })),
+          ];
+        }),
       };
       // Try again with nothing changed keeps the first time, so the server sees the same intake, not a second signature.
       const sameAs = (a) => a && JSON.stringify([a.signatureName, a.language, a.attestations, a.acknowledgments]) === JSON.stringify([rec.signatureName, rec.language, rec.attestations, rec.acknowledgments]);
@@ -1159,7 +1196,7 @@ const flow = [
       const allAcks = ACKS.every(a => a.optional || state.acks[a.id]);
       const allAttest = ATTEST.every(a => state.attest[a.id]);
       const sigOk = (state.sigName||'').trim().split(' ').filter(Boolean).length >= 2;
-      submit.disabled = !(allAcks && allAttest && sigOk);
+      submit.disabled = !(_cd && allAcks && allAttest && sigOk);
     }
     validateAll();
   }}
@@ -1299,7 +1336,7 @@ async function submitIntake() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: state.email, first: state.firstName, last: state.lastName, phone: state.phone,
-        tags: state.acks && state.acks[5] ? [...tags, 'sms-consent'] : tags, requestPortalLogin: true,
+        tags: [...tags, ...(state.acks && state.acks[5] ? ['sms-consent'] : []), ...(state.acks && state.acks[9] === 'no' ? ['ai-transcription-declined'] : [])], requestPortalLogin: true,
         attestation: state.attestationRecord || undefined,
         dob: state.dob || undefined, sex: state.sex || undefined,
         addr_line1: state.addrLine1 || undefined, addr_line2: state.addrLine2 || undefined,
