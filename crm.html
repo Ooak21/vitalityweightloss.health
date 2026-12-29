@@ -16,6 +16,8 @@
   No real PHI until dedicated prod Convex + BAA.
 -->
 <script src="https://cdn.tailwindcss.com"></script>
+<script type="module" src="assets/icd10-bh.js?v=20261228"></script>
+<script src="assets/icd-lookup.js?v=20261228"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Space+Grotesk:wght@500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!-- 3D body viz (same stack as the IBS neuro scanner) -->
@@ -6706,13 +6708,14 @@ HARD RULES:
     </div>`;
   }
   function noteIopDxFields(){
-    return `<div id="noteIopDxBox" class="hidden">
+    return `<div id="noteIopDxBox">
       ${iopLabel('Patient diagnosis')}
       <div class="text-[11px] text-[#9aa0ab] mb-1.5">All codes and diagnoses (ICD-10). They carry into Code a visit and the claim.</div>
       <div id="iopDxRows" class="space-y-2"></div>
       <div class="flex flex-wrap gap-2 mt-2">
         <button type="button" onclick="iopAddDx()" class="px-2.5 py-1 rounded-lg border border-[#0a6cf5]/40 text-[#0a6cf5] text-[11px] font-semibold hover:bg-[#0a6cf5]/10">+ Add diagnosis</button>
         <button type="button" onclick="iopDxFromProblems()" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[#3d4a45] text-[11px] font-semibold hover:bg-[#f1f3f7]">Add from problem list</button>
+        <button type="button" onclick="pullPrevDx(this)" class="px-2.5 py-1 rounded-lg border border-[#e6e9ee] text-[#3d4a45] text-[11px] font-semibold hover:bg-[#f1f3f7]">Pull from previous note</button>
       </div>
       <div id="iopDxWarn" class="hidden text-[11px] text-[#b45309] mt-1"></div>
     </div>`;
@@ -6726,10 +6729,34 @@ HARD RULES:
     // The silent fill from a saved note does not. No maxlength: a paste is never cut; the server names what is too long.
     if(!silent) window.__iopDxDirty=true;
     const d=document.createElement('div'); d.className='flex items-center gap-2 iop-dx';
-    d.innerHTML=`<input class="field text-xs py-1 w-28 shrink-0 uppercase iop-dx-code" placeholder="ICD-10" oninput="window.__iopDxDirty=true;iopDxCheck()"><input class="field text-xs py-1 flex-1 min-w-0 iop-dx-label" placeholder="Description" oninput="window.__iopDxDirty=true;iopDxCheck()"><button type="button" class="text-[#be123c] text-xs font-semibold px-2" aria-label="Remove diagnosis" onclick="window.__iopDxDirty=true;this.parentElement.remove();iopDxCheck()">×</button>`;
+    d.innerHTML=`<div class="w-28 shrink-0"><input class="field text-xs py-1 w-full uppercase iop-dx-code" placeholder="ICD-10" aria-label="ICD-10 code" oninput="window.__iopDxDirty=true;iopDxCheck();icdSuggest(this,r=>iopDxPick(this,r))" onchange="iopDxFill(this)"></div><div class="flex-1 min-w-0"><input class="field text-xs py-1 w-full iop-dx-label" placeholder="Description, or type a word to search" aria-label="Diagnosis description" oninput="window.__iopDxDirty=true;iopDxCheck();icdSuggest(this,r=>iopDxPick(this,r))"></div><button type="button" class="text-[#be123c] text-xs font-semibold px-2" aria-label="Remove diagnosis" onclick="window.__iopDxDirty=true;this.parentElement.remove();iopDxCheck()">×</button>`;
     box.appendChild(d);
     if(code) d.querySelector('.iop-dx-code').value=code;
-    if(label) d.querySelector('.iop-dx-label').value=label;
+    if(label){ const l=d.querySelector('.iop-dx-label'); l.value=label; if(code) l.dataset.icdAuto=label; }
+  };
+  window.iopDxPick=function(inp,r){
+    const row=inp.closest('.iop-dx'); if(!row) return; const l=row.querySelector('.iop-dx-label');
+    row.querySelector('.iop-dx-code').value=r.code; l.value=r.label; l.dataset.icdAuto=r.label;
+    window.__iopDxDirty=true; window.iopDxCheck();
+  };
+  window.iopDxFill=function(inp){ const row=inp.closest('.iop-dx'); if(row) icdFill(inp,row.querySelector('.iop-dx-label'),()=>{ window.__iopDxDirty=true; window.iopDxCheck(); }); };
+  /** Adds the codes from the patient's latest earlier note that this note does not have yet; everything stays editable. */
+  window.pullPrevDx=function(btn){
+    const ctx=window.__noteCtx||{}, dos=(document.getElementById('noteDate')||{}).value||'', iop=isIopMode();
+    const last=(window.__chartNotes||[])
+      .filter(n=>n.id!==ctx.noteId&&n.patient_id===ctx.pid&&(n.status==='signed'||n.status==='draft')&&(!dos||!n.encounter_date||n.encounter_date<=dos)&&(n.encounter_type==='iop_group')===iop&&(n.diagnoses||[]).some(d=>d&&d.code))
+      .sort((a,b)=>String(b.encounter_date||'').localeCompare(String(a.encounter_date||''))||((b.signed_at||b.created_at||0)-(a.signed_at||a.created_at||0)))[0];
+    if(!last){ alert(iop?'No earlier IOP group session note has diagnosis codes to pull.':'No earlier visit note has diagnosis codes to pull.'); return; }
+    const rows=()=>[...document.querySelectorAll('#iopDxRows .iop-dx')], v=(r,c)=>((r.querySelector(c)||{}).value||'').trim();
+    const have=new Set(rows().map(r=>v(r,'.iop-dx-code').toUpperCase()).filter(Boolean));
+    const add=(last.diagnoses||[]).filter(d=>d&&d.code&&!have.has(String(d.code).trim().toUpperCase()));
+    if(!add.length){ alert('This note already has every diagnosis from the '+fmtNoteDate(last)+' note.'); return; }
+    rows().filter(r=>!v(r,'.iop-dx-code')&&!v(r,'.iop-dx-label')).forEach(r=>r.remove());
+    add.forEach(d=>window.iopAddDx(String(d.code).trim().toUpperCase(), d.label||'', true));
+    window.__iopDxDirty=true; window.iopDxCheck();
+    let t=btn&&btn.parentElement.querySelector('.pull-src');
+    if(btn&&!t){ t=document.createElement('span'); t.className='pull-src self-center text-[11px] text-[#9a5a00]'; btn.parentElement.appendChild(t); }
+    if(t) t.textContent='From the '+fmtNoteDate(last)+(last.status==='draft'?' draft':'')+' note. Check it against today\'s visit.';
   };
   window.iopDxCheck=function(){
     const rows=[...document.querySelectorAll('#iopDxRows .iop-dx')].map(r=>({ code:((r.querySelector('.iop-dx-code')||{}).value||'').trim().toUpperCase(), label:((r.querySelector('.iop-dx-label')||{}).value||'').trim() }));
@@ -6785,9 +6812,8 @@ HARD RULES:
     // print with the note; clearing them there removes them.
     const left=!on&&iopHasEntry('noteIopBox');
     if(on||left) window.__iopTouched=true;
-    // Diagnosis rows edited in IOP mode stay in view after switching back, and save (collectIopArgs).
-    const keepDx=!on&&!!window.__iopDxDirty;
-    show('noteIopBox',on||left); show('noteIopDxBox',on||left||keepDx); show('iopKeptNote',left); show('iopIntro',on);
+    // The diagnosis rows are part of every note type (Netty 12/22), so they stay in view.
+    show('noteIopBox',on||left); show('iopKeptNote',left); show('iopIntro',on);
     // The InBody weight the editor drops into Objective on open is not part of a group session note: it is taken out
     // while the note is an IOP note (only if nobody changed it) and put back if the type is switched away again. It is
     // put back only when this code took it out: switching between the other types changes nothing, as before.
@@ -6817,11 +6843,13 @@ HARD RULES:
     // The sections are also sent when the note had IOP content at open or the panel was shown in this editor: clearing
     // them and then switching type must clear them on the server, not leave them stored.
     const shown=isIopMode()||iopBoxShown(), had=!!window.__iopHadAtOpen;
-    if(!shown&&!had&&!window.__iopTouched) return {};
+    if(!shown&&!had&&!window.__iopTouched&&!window.__iopDxDirty) return {};
     const t=id=>((document.getElementById(id)||{}).value||'');
     // A number box holding something unreadable reads as ''. Send it as text so the server refuses it by name.
     const num=id=>{ const e=document.getElementById(id); if(e&&e.validity&&e.validity.badInput) return 'unreadable'; const raw=t(id).trim(); if(raw==='') return undefined; const v=Number(raw); return Number.isFinite(v)?v:raw; };
     const diagnoses=[...document.querySelectorAll('#iopDxRows .iop-dx')].map(r=>({ code:((r.querySelector('.iop-dx-code')||{}).value||'').trim().toUpperCase(), label:((r.querySelector('.iop-dx-label')||{}).value||'').trim() })).filter(d=>d.code||d.label);
+    // A visit note whose only change here is its diagnoses sends the diagnoses alone.
+    if(!shown&&!had&&!window.__iopTouched) return { diagnoses };
     const out={ iop:{ session_name:t('iopSessionName'), session_remark:t('iopSessionRemark'), group_size:num('iopGroupSize'),
       individual_remark:t('iopIndividualRemark'), time_total_min:num('iopTimeTotal'), time_direct_min:num('iopTimeDirect'),
       time_independent_min:num('iopTimeIndep'), participation:t('iopParticipation'), interventions:t('iopInterventions'),
@@ -7406,7 +7434,7 @@ HARD RULES:
     return blk('Chief complaint',n.chief_complaint)+blk('History of present illness',n.hpi)
       +blk('Subjective',n.subjective)+blk('Objective',n.objective)
       +rosBlk+peBlk+mrBlk+blk('Data reviewed',n.data_reviewed)
-      +blk('Assessment',n.assessment)+mdmBlk+blk('Plan',n.plan)+ordBlk
+      +blk('Assessment',n.assessment)+blk('Diagnoses',(n.diagnoses||[]).map(d=>((d.code||'')+' '+(d.label||'')).trim()).filter(Boolean).join('\n'))+mdmBlk+blk('Plan',n.plan)+ordBlk
       +blk('Patient education',n.patient_education)+blk('Preventive services',n.preventive)+blk('Follow-up',n.followup)
       +(n.iop?iopSections(n).slice(0,8).map(([l,v])=>blk(l,v)).join(''):'');
   }
@@ -7623,11 +7651,13 @@ HARD RULES:
     const t=e.target;
     if(__downT && t!==__downT && t.classList && t.classList.contains('fixed') && t.classList.contains('inset-0') && t.contains(__downT)){ e.stopImmediatePropagation(); e.preventDefault(); }
   },true);
-  const _lf=(id,label,val,ph,type)=>`<label class="block text-xs font-semibold text-[#3d4a45]">${label}<input id="${id}" type="${type||'text'}" value="${esc(val||'')}" placeholder="${esc(ph||'')}" class="field mt-1 block w-full"></label>`;
+  window.pmIcd=function(inp){ icdSuggest(inp,r=>{ const c=document.getElementById('pmCode'), l=document.getElementById('pmLabel'); if(c&&l){ c.value=r.code; l.value=r.label; l.dataset.icdAuto=r.label; } }); };
+  window.pmIcdFill=function(){ const c=document.getElementById('pmCode'), l=document.getElementById('pmLabel'); if(c&&l) icdFill(c,l,()=>{}); };
+  const _lf=(id,label,val,ph,type,attr)=>`<label class="block text-xs font-semibold text-[#3d4a45]">${label}<input id="${id}" type="${type||'text'}" value="${esc(val||'')}" placeholder="${esc(ph||'')}" ${attr||''} class="field mt-1 block w-full"></label>`;
   window.openProblemModal=function(problemId){
     const p=problemId?(window.__chartProblems||[]).find(x=>x.id===problemId):null;
     const statusSel=`<label class="block text-xs font-semibold text-[#3d4a45]">Status<select id="pmStatus" class="field mt-1 block w-full"><option value="active" ${(!p||p.status==='active')?'selected':''}>Active</option><option value="resolved" ${p&&p.status==='resolved'?'selected':''}>Resolved</option></select></label>`;
-    const body=_lf('pmCode','ICD-10 code (optional)',p?p.code:'','e.g., E66.811')+_lf('pmLabel','Problem',p?p.label:'','e.g., Obesity, Class 1')+_lf('pmOnset','Onset date (optional)',p?p.onset_date:'','','date')+statusSel+`<label class="block text-xs font-semibold text-[#3d4a45]">Note (optional)<textarea id="pmNote" rows="2" class="field mt-1 block w-full resize-none">${esc(p?p.note:'')}</textarea></label>`;
+    const body=_lf('pmCode','ICD-10 code (optional)',p?p.code:'','e.g., E66.811','text','oninput="pmIcd(this)" onchange="pmIcdFill()"')+_lf('pmLabel','Problem',p?p.label:'','e.g., Obesity, Class 1','text','oninput="pmIcd(this)" data-icd-auto="'+esc(p&&p.code?p.label||'':'')+'"')+_lf('pmOnset','Onset date (optional)',p?p.onset_date:'','','date')+statusSel+`<label class="block text-xs font-semibold text-[#3d4a45]">Note (optional)<textarea id="pmNote" rows="2" class="field mt-1 block w-full resize-none">${esc(p?p.note:'')}</textarea></label>`;
     const footer=`${p?`<button onclick="deleteProblem('${p.id}')" class="mr-auto px-3 py-2 rounded-xl border border-[#e6e9ee] text-[#be123c] text-sm font-semibold hover:bg-[#fef2f2]">Delete</button>`:''}<button onclick="document.getElementById('listOverlay').remove()" class="px-3 py-2 rounded-xl border border-[#e6e9ee] text-[#3d4a45] text-sm font-semibold hover:bg-[#f1f3f7]">Cancel</button><button id="pmSave" onclick="saveProblem('${problemId||''}')" class="px-4 py-2 rounded-xl bg-[#0a6cf5] text-white text-sm font-semibold hover:bg-[#0856c8]">Save</button>`;
     listModalShell(problemId?'Edit problem':'Add problem', body, footer);
   };
@@ -8559,8 +8589,8 @@ HARD RULES:
     const box=document.getElementById('sbDxRows'); if(!box) return;
     box.innerHTML=sbDx.map((d,i)=>`<div class="flex items-center gap-2 mb-1.5">
       <span class="w-5 shrink-0 text-[11px] font-semibold text-[#0a6cf5] text-right">${i+1}.</span>
-      <input value="${esc(d.code||'')}" oninput="sbSetDx(${i},'code',this.value)" placeholder="E66.811" class="field font-mono" style="width:110px">
-      <input value="${esc(d.label||'')}" oninput="sbSetDx(${i},'label',this.value)" placeholder="description (optional)" class="field flex-1">
+      <div class="shrink-0" style="width:110px"><input id="sbDx${i}Code" value="${esc(d.code||'')}" oninput="sbSetDx(${i},'code',this.value);icdSuggest(this,r=>sbPickDx(${i},r))" onchange="sbFillDx(${i})" placeholder="E66.811" class="field font-mono w-full"></div>
+      <div class="flex-1 min-w-0"><input id="sbDx${i}Label" value="${esc(d.label||'')}" data-icd-auto="${esc(d.auto!=null?d.auto:(d.code?d.label||'':''))}" oninput="sbSetDx(${i},'label',this.value);icdSuggest(this,r=>sbPickDx(${i},r))" placeholder="description, or type a word to search" class="field w-full"></div>
       <button type="button" onclick="sbDelDx(${i})" class="text-[#be123c] text-xs px-1">×</button></div>`).join('')
       +`<button type="button" onclick="sbAddDx()" class="text-[#0a6cf5] text-xs font-semibold mt-1">+ Add diagnosis</button>`;
   }
@@ -8672,6 +8702,8 @@ HARD RULES:
   }
   window.sbAddDx=function(){ if(sbDx.length>=12){ alert('A claim carries at most 12 diagnoses.'); return; } sbDx.push({code:'',label:''}); sbRenderDx(); };
   window.sbSetDx=function(i,k,v){ if(sbDx[i]) sbDx[i][k]=v; };
+  window.sbPickDx=function(i,r){ if(!sbDx[i]) return; sbDx[i]={code:r.code,label:r.label,auto:r.label}; sbRenderDx(); };
+  window.sbFillDx=function(i){ const c=document.getElementById('sbDx'+i+'Code'), l=document.getElementById('sbDx'+i+'Label'), d=sbDx[i]; if(c&&l&&d) icdFill(c,l,(code,label)=>{ d.code=code; d.label=label; d.auto=l.dataset.icdAuto||''; }); };
   // Deleting a diagnosis renumbers every one after it, so every line pointing past it has to move with
   // it. Without this the pointers silently point at the wrong diagnosis, which is a mis-coded claim.
   window.sbDelDx=function(i){
